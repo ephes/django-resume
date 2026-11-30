@@ -1790,6 +1790,9 @@ Locations use slash-separated components. Within a component, literal slashes
 and backslashes appear as ``\/`` and ``\\``, non-printable characters use
 Python-style escapes such as ``\n`` and ``\u2028``, and an empty property
 name appears as ``\e``. The location limit applies after escaping.
+The validator reason has up to 128 characters. If the location and reason
+would exceed the message limit, the location uses the space left after the
+reason and separator. An ellipsis marks shortened locations or reasons.
 Type, pattern and unexpected-property diagnostics identify the location and
 constraint without rendering the invalid value. This avoids constructing
 large value representations before truncation. Schema validity and supported

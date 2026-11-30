@@ -8,6 +8,9 @@ Unreleased
 * Escape literal slashes, backslashes and non-printable characters in JSON
   Resume schema diagnostic paths before applying the location limit.
 
+* Reserve room for the validator reason in capped JSON Resume schema
+  diagnostics by shortening the location when needed.
+
 * Prepare the private JSON Resume render input before locking the theme cache.
   Hold the lock from active-generation resolution through HTML admission.
   A failure to remove that input no longer replaces a pin, render or output

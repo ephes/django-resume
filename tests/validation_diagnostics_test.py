@@ -7,7 +7,9 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.urls import reverse
+from jsonschema import ValidationError
 
+from django_resume.formats.json_resume import validation
 from django_resume.formats.json_resume.validation import validate_document
 from django_resume.models import Resume
 
@@ -66,6 +68,28 @@ def test_schema_escapes_nonprintable_path_characters_before_bounding():
     assert len(location) <= 160
     assert location.endswith("…")
     assert errors[2] == r"\e: Additional property is not allowed."
+
+
+@pytest.mark.parametrize(
+    "extra", ["", " Use a string instead." * 20], ids=["fits", "over-limit"]
+)
+def test_schema_message_reserves_space_for_validator_reason(mocker, extra):
+    # The pinned schema emits shorter reasons. Inject a longer validator error
+    # to exercise the combined limit independently of the schema vocabulary.
+    reason = (
+        "Value is not of type 'string'. Expected a string for this field in the "
+        "selected resume section." + extra
+    )
+    path = ["outer/" * 10, 0, "inner/" * 16, "name"]
+    validator = mocker.patch.object(validation, "_diagnostic_validator").return_value
+    validator.iter_errors.return_value = iter([ValidationError(reason, path=path)])
+
+    (message,) = validate_document({})
+    location, displayed_reason = message.split(": ", 1)
+    assert location.startswith(r"outer\/")
+    assert location.endswith("…")
+    assert displayed_reason == (reason if not extra else reason[:127] + "…")
+    assert len(message) <= 256
 
 
 @pytest.mark.django_db

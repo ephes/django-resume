@@ -20,6 +20,7 @@ MAX_NESTING_DEPTH = 64
 MAX_VALIDATION_ERRORS = 20
 MAX_LOCATION_LENGTH = 160
 MAX_MESSAGE_LENGTH = 256
+MAX_REASON_LENGTH = 128
 
 
 def _type_errors(validator, types, instance, schema):
@@ -71,32 +72,43 @@ def _escape_path_character(character: str) -> str:
     return character
 
 
-def _error_location(path) -> str:
+def _error_location(path, limit: int) -> str:
     location = ""
     for part in path:
         # One extra input character is enough to detect truncation even when
         # none of the characters need escaping.
         component = "".join(
-            _escape_path_character(character)
-            for character in str(part)[: MAX_LOCATION_LENGTH + 1]
+            _escape_path_character(character) for character in str(part)[: limit + 1]
         )
         component = component or r"\e"
         location += ("/" if location else "") + component
-        if len(location) > MAX_LOCATION_LENGTH:
-            return location[: MAX_LOCATION_LENGTH - 1] + "…"
+        if len(location) > limit:
+            return location[: limit - 1] + "…"
     return location or "<root>"
+
+
+def _format_error(error: ValidationError) -> str:
+    separator = ": "
+    reason = error.message
+    if len(reason) > MAX_REASON_LENGTH:
+        reason = reason[: MAX_REASON_LENGTH - 1] + "…"
+    location_limit = min(
+        MAX_LOCATION_LENGTH, MAX_MESSAGE_LENGTH - len(separator) - len(reason)
+    )
+    return f"{_error_location(error.path, location_limit)}{separator}{reason}"
 
 
 def validate_document(document: dict) -> list[str]:
     """Validate against the pinned schema, stopping at 20 errors.
 
     Errors follow stable schema/input traversal order, with paths limited to
-    160 characters and messages to 256. Reaching the budget adds a conservative
-    omission notice without asking the validator to inspect another item.
+    160 characters and messages to 256. The reason is limited to 128 characters
+    and takes priority over the path. Reaching the error count adds a
+    conservative omission notice without probing for another error.
     Structural validation only: format keywords (email, uri) are not enforced.
     """
     messages = [
-        f"{_error_location(error.path)}: {error.message}"[:MAX_MESSAGE_LENGTH]
+        _format_error(error)
         for error in islice(
             _diagnostic_validator().iter_errors(document), MAX_VALIDATION_ERRORS
         )
