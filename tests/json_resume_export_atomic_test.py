@@ -103,7 +103,7 @@ def test_missing_stderr_still_publishes_file_export(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("failure", ["write", "flush", "replace"])
+@pytest.mark.parametrize("failure", ["short-write", "write", "flush", "replace"])
 @pytest.mark.parametrize("linked", [False, True])
 def test_failed_export_preserves_previous_bytes(
     export_resume, tmp_path, monkeypatch, failure, linked
@@ -139,6 +139,9 @@ def test_failed_export_preserves_previous_bytes(
             return getattr(self.handle, name)
 
         def write(self, data):
+            if failure == "short-write":
+                injected.append(failure)
+                return self.handle.write(data[:5])
             if failure == "write":
                 self.handle.write(data[:5])
                 injected.append(failure)
@@ -146,10 +149,12 @@ def test_failed_export_preserves_previous_bytes(
             return self.handle.write(data)
 
         def flush(self):
+            if failure == "short-write":
+                return self.handle.flush()
             injected.append(failure)
             raise OSError("injected flush")
 
-    if failure in {"write", "flush"}:
+    if failure in {"short-write", "write", "flush"}:
 
         def failing_open(*args, **kwargs):
             return FailingWriter(real_open(*args, **kwargs))
@@ -171,13 +176,30 @@ def test_failed_export_preserves_previous_bytes(
 
         monkeypatch.setattr(os, "replace", fail_replace)
 
-    with pytest.raises(OSError, match="injected"):
+    error = OSError if failure == "replace" else CommandError
+    with pytest.raises(error) as exc_info:
         export(destination)
+    if failure == "replace":
+        assert str(exc_info.value) == "injected replace"
+    else:
+        assert (
+            str(exc_info.value)
+            == f"Could not stage JSON Resume export for {str(destination)!r}."
+        )
     assert injected == [failure]
     assert output.read_bytes() == previous
     assert set(tmp_path.iterdir()) == {output, destination}
     if linked:
         assert destination.is_symlink()
+    if failure == "short-write":
+        monkeypatch.undo()
+        expected = StringIO()
+        call_command(
+            "export_json_resume", "unicode-export", stdout=expected, stderr=StringIO()
+        )
+        export(destination)
+        assert output.read_bytes() == expected.getvalue().encode("utf-8")
+        assert set(tmp_path.iterdir()) == {output, destination}
 
 
 @pytest.mark.django_db
@@ -224,7 +246,7 @@ def test_export_sync_failure_reports_publication_outcome(
 
     monkeypatch.setattr(os, "fsync", fsync)
     if fault == "file":
-        with pytest.raises(OSError, match="synthetic sync failure"):
+        with pytest.raises(CommandError, match="Could not stage JSON Resume export"):
             call_command(
                 "export_json_resume",
                 "unicode-export",

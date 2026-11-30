@@ -181,8 +181,9 @@ validation against the pinned JSON Resume v1.0.0 schema and writes no output.
 For ``--output FILE``, the complete UTF-8 document is written and flushed to a
 unique temporary file beside the destination. The command syncs that file
 before atomic replacement, then syncs the destination directory before
-reporting success. A write, flush, file sync or replacement failure preserves
-an existing export and removes the temporary file. If the directory sync
+reporting success. A staging failure, including an incomplete write, reports
+the requested output path in a command error. A staging or replacement failure
+preserves an existing export and removes the temporary file. If the directory sync
 fails, the replacement remains visible and the command reports uncertain
 durability. Inspect the file before retrying.
 An unavailable or closed stderr stream does not change the file or validation

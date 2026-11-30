@@ -84,18 +84,25 @@ class Command(BaseCommand):
             raise CommandError("--output must name a regular file.")
         temporary = None
         try:
-            with NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                dir=destination.parent,
-                prefix=f".{destination.name}.",
-                suffix=".tmp",
-                delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                handle.write(payload + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+            try:
+                with NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=destination.parent,
+                    prefix=f".{destination.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as handle:
+                    temporary = Path(handle.name)
+                    document = payload + "\n"
+                    if handle.write(document) != len(document):
+                        raise OSError("short write")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except (OSError, UnicodeError):
+                raise CommandError(
+                    f"Could not stage JSON Resume export for {output!r}."
+                ) from None
             os.replace(temporary, destination)
             # The temporary name is gone now; skip cleanup so a later failure
             # cannot mask the durability error below.

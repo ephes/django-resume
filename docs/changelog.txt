@@ -10,6 +10,9 @@ Unreleased
 
 * Show JSON Resume URL loading errors beside the URL field.
 
+* Reject incomplete JSON Resume staging writes before replacement. Report
+  staging failures as command errors with the requested output path.
+
 * Sync JSON Resume file exports and their destination directory before reporting
   success. If the directory sync fails, keep the visible export and report
   uncertain durability; no cleanup after the replacement can mask that report.
