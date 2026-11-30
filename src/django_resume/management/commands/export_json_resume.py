@@ -99,10 +99,10 @@ class Command(BaseCommand):
                         raise OSError("short write")
                     handle.flush()
                     os.fsync(handle.fileno())
-            except (OSError, UnicodeError):
+            except (OSError, UnicodeError) as stage_error:
                 raise CommandError(
-                    f"Could not stage JSON Resume export for {output!r}."
-                ) from None
+                    f"Could not stage JSON Resume export for {output!r}: {stage_error}"
+                ) from stage_error
             os.replace(temporary, destination)
         except BaseException as exc:
             if temporary is not None:

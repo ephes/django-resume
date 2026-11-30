@@ -182,7 +182,7 @@ For ``--output FILE``, the complete UTF-8 document is written and flushed to a
 unique temporary file beside the destination. The command syncs that file
 before atomic replacement, then syncs the destination directory before
 reporting success. A staging failure, including an incomplete write, reports
-the requested output path in a command error. A staging or replacement failure
+the requested output path and the underlying error in a command error. A staging or replacement failure
 preserves an existing export. The command attempts to remove its temporary file
 and adds the stage path to the original diagnostic if removal fails. Handle a
 retained stage as private export data. If the directory sync fails after

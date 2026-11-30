@@ -11,7 +11,8 @@ Unreleased
 * Show JSON Resume URL loading errors beside the URL field.
 
 * Reject incomplete JSON Resume staging writes before replacement. Report
-  staging failures as command errors with the requested output path.
+  staging failures as command errors with the requested output path and the
+  underlying error.
 
 * Keep the original JSON Resume export diagnostic when temporary file cleanup
   fails, and report the retained stage path.

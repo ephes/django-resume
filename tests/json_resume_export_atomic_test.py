@@ -183,10 +183,16 @@ def test_failed_export_preserves_previous_bytes(
     if failure == "replace":
         assert str(exc_info.value) == "injected replace"
     else:
+        reason = {
+            "short-write": "short write",
+            "write": "injected partial write",
+            "flush": "injected flush",
+        }[failure]
         assert (
             str(exc_info.value)
-            == f"Could not stage JSON Resume export for {str(destination)!r}."
+            == f"Could not stage JSON Resume export for {str(destination)!r}: {reason}"
         )
+        assert isinstance(exc_info.value.__cause__, OSError)
     assert injected == [failure]
     assert output.read_bytes() == previous
     assert set(tmp_path.iterdir()) == {output, destination}
@@ -247,7 +253,10 @@ def test_export_sync_failure_reports_publication_outcome(
 
     monkeypatch.setattr(os, "fsync", fsync)
     if fault == "file":
-        with pytest.raises(CommandError, match="Could not stage JSON Resume export"):
+        with pytest.raises(
+            CommandError,
+            match="Could not stage JSON Resume export .*: synthetic sync failure",
+        ):
             call_command(
                 "export_json_resume",
                 "unicode-export",
@@ -296,7 +305,7 @@ def test_cleanup_failure_reports_primary_error_and_stage(
 
     (stage_path,) = stage_paths
     expected = (
-        f"Could not stage JSON Resume export for {str(output)!r}."
+        f"Could not stage JSON Resume export for {str(output)!r}: {primary_error}"
         if phase == "file-sync"
         else str(primary_error)
     )
@@ -306,6 +315,8 @@ def test_cleanup_failure_reports_primary_error_and_stage(
     ]
     if phase == "replace":
         assert exc_info.value.__cause__ is primary_error
+    else:
+        assert exc_info.value.__cause__.__cause__ is primary_error
     assert json.loads(output.read_bytes()) == previous
     assert json.loads(stage_path.read_bytes())["basics"]["name"] == "Zoë 東京"
     assert set(tmp_path.iterdir()) == {output, stage_path}
