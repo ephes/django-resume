@@ -845,118 +845,51 @@ def render_selected_theme(resume: Resume, *, timeout: float = 30.0) -> RenderedT
 def render_theme(
     resume: Resume, theme_name: str, *, timeout: float = 30.0
 ) -> RenderedTheme:
-    _render_limits(timeout)
-    with _theme_cache_lock() as target:
-        return _render_theme(resume, theme_name, target=target, timeout=timeout)
+    return _render_theme(
+        resume, theme_name, timeout=timeout, max_bytes=_render_limits(timeout)
+    )
 
 
 def _render_theme(
-    resume: Resume, theme_name: str, *, target: Path, timeout: float
+    resume: Resume,
+    theme_name: str,
+    *,
+    timeout: float,
+    max_bytes: int,
+    entry: ThemeCatalogEntry | None = None,
 ) -> RenderedTheme:
-    max_bytes = _render_limits(timeout)
     _validate_theme_name(theme_name)
-    exported = export_resume(resume)
-    if not exported.report.valid:
-        errors = "; ".join(exported.report.validation_errors)
-        raise JsonResumeThemeError(f"JSON Resume export is invalid: {errors}")
-    document = _theme_document(portable_document(exported.document))
-    _check_cache_authority()
-    resumed = _resumed_bin(target)
-    if not resumed.exists():
-        raise JsonResumeThemeError(
-            "The resumed renderer is not installed; install and apply a theme first"
-        )
+    try:
+        exported = export_resume(resume)
+        if not exported.report.valid:
+            errors = "; ".join(exported.report.validation_errors)
+            raise JsonResumeThemeError(f"JSON Resume export is invalid: {errors}")
+        document = _theme_document(portable_document(exported.document))
 
-    with tempfile.TemporaryDirectory(prefix="django-resume-jsonresume-") as tmp:
-        tmp_path = Path(tmp)
-        _chmod_owner_only(tmp_path, directory=True)
-        resume_path = tmp_path / "resume.json"
-        output_path = tmp_path / "resume.html"
-        resume_path.write_text(
-            json.dumps(document, ensure_ascii=False), encoding="utf-8"
-        )
-        _chmod_owner_only(resume_path)
-        command = [
-            str(resumed),
-            "render",
-            str(resume_path),
-            "--theme",
-            theme_name,
-            "--output",
-            str(output_path),
-        ]
-        # Leave one overflow byte so a renderer that ignores a short write
-        # still fails the post-run size check.
-        completed = _run_process(
-            command,
-            cwd=target,
-            timeout=timeout,
-            file_size_limit=min(max_bytes + 1, sys.maxsize),
-        )
-        if completed.returncode != 0:
-            raise JsonResumeThemeError(_bounded_error("Theme render failed", completed))
-        try:
-            output_stat = output_path.lstat()
-            if not stat.S_ISREG(output_stat.st_mode):
-                raise JsonResumeThemeError("Theme render output must be a regular file")
-            if output_stat.st_size > max_bytes:
-                raise JsonResumeThemeError(
-                    f"Theme render output exceeds maximum size of {max_bytes} bytes"
-                )
-            flags = (
-                os.O_RDONLY
-                | getattr(os, "O_NONBLOCK", 0)
-                | getattr(os, "O_NOFOLLOW", 0)
-                | getattr(os, "O_BINARY", 0)
+        with tempfile.TemporaryDirectory(prefix="django-resume-jsonresume-") as tmp:
+            tmp_path = Path(tmp)
+            _chmod_owner_only(tmp_path, directory=True)
+            resume_path = tmp_path / "resume.json"
+            resume_path.write_text(
+                json.dumps(document, ensure_ascii=False), encoding="utf-8"
             )
-            descriptor = os.open(output_path, flags)
-            try:
-                opened = os.fstat(descriptor)
-                if not stat.S_ISREG(opened.st_mode) or (
-                    opened.st_dev,
-                    opened.st_ino,
-                ) != (output_stat.st_dev, output_stat.st_ino):
-                    raise JsonResumeThemeError(
-                        "Theme render output changed or is not a regular file"
+            _chmod_owner_only(resume_path)
+            with _theme_cache_lock() as target:
+                if entry is not None and not _catalog_theme_installed(target, entry):
+                    raise CatalogThemeNotInstalled(
+                        "The pinned theme and renderer must be installed in the cache by the operator"
                     )
-                if opened.st_size > max_bytes:
-                    raise JsonResumeThemeError(
-                        f"Theme render output exceeds maximum size of {max_bytes} bytes"
-                    )
-                # Read only this admitted descriptor; bound growth after fstat too.
-                content = bytearray()
-                while len(content) <= max_bytes:
-                    chunk = os.read(
-                        descriptor, min(65536, max_bytes + 1 - len(content))
-                    )
-                    if not chunk:
-                        break
-                    content.extend(chunk)
-                final = os.fstat(descriptor)
-                if (
-                    opened.st_size != final.st_size
-                    or opened.st_mtime_ns != final.st_mtime_ns
-                    or opened.st_ctime_ns != final.st_ctime_ns
-                    or len(content) != final.st_size
-                ):
-                    raise JsonResumeThemeError(
-                        "Theme render output changed during read"
-                    )
-            finally:
-                os.close(descriptor)
-            if len(content) > max_bytes:
-                raise JsonResumeThemeError(
-                    f"Theme render output exceeds maximum size of {max_bytes} bytes"
+                html = _render_theme_html(
+                    theme_name,
+                    resume_path,
+                    target=target,
+                    timeout=timeout,
+                    max_bytes=max_bytes,
                 )
-            html = content.decode("utf-8")
-        except FileNotFoundError as exc:
-            raise JsonResumeThemeError(
-                "Theme render did not write an HTML output file"
-            ) from exc
-        except (OSError, UnicodeDecodeError) as exc:
-            raise JsonResumeThemeError(
-                "Theme render output could not be read as UTF-8 HTML"
-            ) from exc
+    except OSError as exc:
+        raise JsonResumeThemeError(
+            "JSON Resume theme render input could not be prepared or cleaned up"
+        ) from exc
 
     return RenderedTheme(
         html=html,
@@ -965,17 +898,105 @@ def _render_theme(
     )
 
 
+def _render_theme_html(
+    theme_name: str, resume_path: Path, *, target: Path, timeout: float, max_bytes: int
+) -> str:
+    _check_cache_authority()
+    resumed = _resumed_bin(target)
+    if not resumed.exists():
+        raise JsonResumeThemeError(
+            "The resumed renderer is not installed; install and apply a theme first"
+        )
+    output_path = resume_path.with_name("resume.html")
+    command = [
+        str(resumed),
+        "render",
+        str(resume_path),
+        "--theme",
+        theme_name,
+        "--output",
+        str(output_path),
+    ]
+    # Leave one overflow byte so a renderer that ignores a short write
+    # still fails the post-run size check.
+    completed = _run_process(
+        command,
+        cwd=target,
+        timeout=timeout,
+        file_size_limit=min(max_bytes + 1, sys.maxsize),
+    )
+    if completed.returncode != 0:
+        raise JsonResumeThemeError(_bounded_error("Theme render failed", completed))
+    try:
+        output_stat = output_path.lstat()
+        if not stat.S_ISREG(output_stat.st_mode):
+            raise JsonResumeThemeError("Theme render output must be a regular file")
+        if output_stat.st_size > max_bytes:
+            raise JsonResumeThemeError(
+                f"Theme render output exceeds maximum size of {max_bytes} bytes"
+            )
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        descriptor = os.open(output_path, flags)
+        try:
+            opened = os.fstat(descriptor)
+            if not stat.S_ISREG(opened.st_mode) or (
+                opened.st_dev,
+                opened.st_ino,
+            ) != (output_stat.st_dev, output_stat.st_ino):
+                raise JsonResumeThemeError(
+                    "Theme render output changed or is not a regular file"
+                )
+            if opened.st_size > max_bytes:
+                raise JsonResumeThemeError(
+                    f"Theme render output exceeds maximum size of {max_bytes} bytes"
+                )
+            # Read only this admitted descriptor; bound growth after fstat too.
+            content = bytearray()
+            while len(content) <= max_bytes:
+                chunk = os.read(descriptor, min(65536, max_bytes + 1 - len(content)))
+                if not chunk:
+                    break
+                content.extend(chunk)
+            final = os.fstat(descriptor)
+            if (
+                opened.st_size != final.st_size
+                or opened.st_mtime_ns != final.st_mtime_ns
+                or opened.st_ctime_ns != final.st_ctime_ns
+                or len(content) != final.st_size
+            ):
+                raise JsonResumeThemeError("Theme render output changed during read")
+        finally:
+            os.close(descriptor)
+        if len(content) > max_bytes:
+            raise JsonResumeThemeError(
+                f"Theme render output exceeds maximum size of {max_bytes} bytes"
+            )
+        html = content.decode("utf-8")
+    except FileNotFoundError as exc:
+        raise JsonResumeThemeError(
+            "Theme render did not write an HTML output file"
+        ) from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise JsonResumeThemeError(
+            "Theme render output could not be read as UTF-8 HTML"
+        ) from exc
+
+    return html
+
+
 def render_catalog_theme(
     resume: Resume, key: str, *, timeout: float = 30.0
 ) -> RenderedTheme:
-    _render_limits(timeout)
+    max_bytes = _render_limits(timeout)
     entry = catalog_theme(key)
-    with _theme_cache_lock() as target:
-        if not _catalog_theme_installed(target, entry):
-            raise CatalogThemeNotInstalled(
-                "The pinned theme and renderer must be installed in the cache by the operator"
-            )
-        return _render_theme(resume, entry.package, target=target, timeout=timeout)
+    return _render_theme(
+        resume, entry.package, timeout=timeout, max_bytes=max_bytes, entry=entry
+    )
 
 
 def _catalog_entries(raw_catalog) -> list[ThemeCatalogEntry]:

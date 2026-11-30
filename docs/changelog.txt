@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ----------
 
+* Prepare the private JSON Resume render input before locking the theme cache.
+  Hold the lock from active-generation resolution through HTML admission.
+
 * Return HTTP 409 for expired, invalid or mismatched JSON Resume upload
   confirmations and show the retry message in the import form.
 

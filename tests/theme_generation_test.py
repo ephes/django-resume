@@ -1,7 +1,9 @@
 """Install failures must never mutate the renderer's active generation."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +72,59 @@ def assert_renders(monkeypatch, expected="complete"):
 
     monkeypatch.setattr(themes, "_run_process", render)
     assert themes.render_catalog_theme(SimpleNamespace(), "even").html == expected
+
+
+@pytest.mark.parametrize("catalog", [False, True])
+def test_install_can_run_during_export_but_not_during_render(
+    cache, settings, monkeypatch, catalog
+):
+    from django_resume.formats.json_resume import themes
+
+    settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = 0.2
+    exporting, finish_export = Event(), Event()
+    rendering, finish_render = Event(), Event()
+    export_resume = themes.export_resume
+    render_targets = []
+
+    def export(resume):
+        exporting.set()
+        assert finish_export.wait(5)
+        return export_resume(resume)
+
+    def run(command, *, cwd, timeout, file_size_limit=None):
+        if command[1] == "install":
+            return fake_npm(command, cwd=cwd, timeout=timeout)
+        render_targets.append(cwd)
+        assert json.loads(Path(command[2]).read_text())["basics"]["website"] == ""
+        rendering.set()
+        assert finish_render.wait(5)
+        Path(command[-1]).write_text("<p>complete</p>")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(themes, "export_resume", export)
+    monkeypatch.setattr(themes, "_run_process", run)
+    render = themes.render_catalog_theme if catalog else themes.render_theme
+    name = "even" if catalog else "jsonresume-theme-even"
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        result = executor.submit(render, SimpleNamespace(), name)
+        try:
+            assert exporting.wait(5)
+            themes.install_catalog_theme("even")
+            generation = themes._active_generation(cache)
+            assert generation != cache
+            finish_export.set()
+            assert rendering.wait(5)
+            with pytest.raises(themes.JsonResumeThemeError, match="cache is busy"):
+                themes.install_catalog_theme("even")
+            assert themes._active_generation(cache) == generation
+        finally:
+            finish_export.set()
+            finish_render.set()
+        assert result.result(timeout=5).html == "<p>complete</p>"
+
+    assert render_targets == [generation]
+    themes.install_catalog_theme("even")
+    assert themes._active_generation(cache) != generation
 
 
 @pytest.mark.parametrize(

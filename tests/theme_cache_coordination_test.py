@@ -218,7 +218,7 @@ def test_saved_catalog_selection_checks_pins(tmp_path, settings):
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path
     _seed_cache(tmp_path, "0.0.1")
     resume = SimpleNamespace(
-        integration_data={"json_resume": {"theme": {"key": "even"}}}
+        plugin_data={}, integration_data={"json_resume": {"theme": {"key": "even"}}}
     )
     with pytest.raises(themes.CatalogThemeNotInstalled, match="pinned"):
         themes.render_selected_theme(resume)

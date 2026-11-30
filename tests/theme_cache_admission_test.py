@@ -135,19 +135,19 @@ def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):
     assert result.stdout.strip() == "trusted"
 
 
-def test_generation_replacement_during_export_refuses_renderer(cache, monkeypatch):
+def test_generation_replacement_after_pin_check_refuses_renderer(cache, monkeypatch):
     seed(cache / "generation-valid")
     (cache / ".current").write_text("generation-valid")
-    original = themes.export_resume
+    original = themes._catalog_theme_installed
     calls = []
 
-    def replace(resume):
-        target = cache / "generation-valid"
+    def replace(target, entry):
+        installed = original(target, entry)
         target.rename(cache / "generation-retired")
         seed(target)
-        return original(resume)
+        return installed
 
-    monkeypatch.setattr(themes, "export_resume", replace)
+    monkeypatch.setattr(themes, "_catalog_theme_installed", replace)
     monkeypatch.setattr(themes, "_run_process", lambda *a, **kw: calls.append(True))
     with pytest.raises(themes.JsonResumeThemeError, match="changed"):
         themes.render_catalog_theme(SimpleNamespace(), "even")

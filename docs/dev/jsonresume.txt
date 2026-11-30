@@ -1577,6 +1577,12 @@ consumers together: older code does not understand the generation pointer.
 Rendered HTML admission
 -----------------------
 
+Rendering validates and writes the portable JSON Resume document to a private
+temporary directory before acquiring the shared theme cache lock. Cache
+operations can proceed while export adapters prepare the document. Rendering
+then resolves the active generation and checks catalog pins under the lock,
+which it holds through converter execution and HTML output admission.
+
 The HTML output must be a regular UTF-8 file within
 ``DJANGO_RESUME_JSON_RESUME_RENDER_MAX_BYTES`` (default 5,000,000 bytes).
 After preliminary metadata checks, rendering opens the file with no-follow and
