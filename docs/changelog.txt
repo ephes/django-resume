@@ -7,6 +7,8 @@ Unreleased
 
 * Prepare the private JSON Resume render input before locking the theme cache.
   Hold the lock from active-generation resolution through HTML admission.
+  A failure to remove that input no longer replaces a pin, render or output
+  admission error.
 
 * Keep the original theme output admission error if closing the descriptor
   also fails. Report a dedicated diagnostic if closing otherwise valid HTML

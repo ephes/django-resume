@@ -199,6 +199,52 @@ def test_output_close_does_not_replace_admission_error(
     assert not output_path.parent.exists()
 
 
+@pytest.mark.parametrize(
+    ("failure", "error", "message"),
+    [
+        ("pin", themes.CatalogThemeNotInstalled, "pinned theme and renderer"),
+        ("render", themes.JsonResumeThemeError, "Theme render failed"),
+        ("output", themes.JsonResumeThemeError, "did not write an HTML output"),
+        ("none", themes.JsonResumeThemeError, "prepared or cleaned up"),
+    ],
+)
+def test_render_input_cleanup_does_not_replace_render_error(
+    cache, monkeypatch, failure, error, message
+):
+    input_dirs = []
+    original_rmtree = themes.shutil.rmtree
+
+    def render(command, *, cwd, timeout, file_size_limit):
+        input_dirs.append(Path(command[2]).parent)
+        if failure != "output":
+            Path(command[-1]).write_text("<p>OK</p>")
+        return SimpleNamespace(
+            returncode=1 if failure == "render" else 0, stdout="", stderr="boom"
+        )
+
+    def rmtree(path, *args, ignore_errors=False, **kwargs):
+        if Path(path).name.startswith("django-resume-jsonresume-"):
+            input_dirs.append(Path(path))
+            if not ignore_errors:
+                original_rmtree(path)
+                raise OSError(f"synthetic cleanup failure for {path}")
+        return original_rmtree(path, *args, ignore_errors=ignore_errors, **kwargs)
+
+    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(themes.shutil, "rmtree", rmtree)
+    if failure == "pin":
+        monkeypatch.setattr(themes, "_catalog_theme_installed", lambda *a: False)
+
+    with pytest.raises(error, match=message) as raised:
+        themes.render_catalog_theme(SimpleNamespace(), "even")
+    if failure == "none":
+        assert isinstance(raised.value.__cause__, OSError)
+    else:
+        assert "synthetic cleanup failure" not in repr(raised.value.__cause__)
+    assert input_dirs
+    assert not any(path.exists() for path in input_dirs)
+
+
 @pytest.mark.parametrize("size", [32, 8192])
 def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
     import sys

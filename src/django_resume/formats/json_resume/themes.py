@@ -866,8 +866,8 @@ def _render_theme(
             raise JsonResumeThemeError(f"JSON Resume export is invalid: {errors}")
         document = _theme_document(portable_document(exported.document))
 
-        with tempfile.TemporaryDirectory(prefix="django-resume-jsonresume-") as tmp:
-            tmp_path = Path(tmp)
+        tmp_path = Path(tempfile.mkdtemp(prefix="django-resume-jsonresume-"))
+        try:
             _chmod_owner_only(tmp_path, directory=True)
             resume_path = tmp_path / "resume.json"
             resume_path.write_text(
@@ -886,6 +886,12 @@ def _render_theme(
                     timeout=timeout,
                     max_bytes=max_bytes,
                 )
+        except BaseException:
+            # A propagating render, pin or admission error keeps priority over
+            # a failure to remove the private render input.
+            shutil.rmtree(tmp_path, ignore_errors=True)
+            raise
+        shutil.rmtree(tmp_path)
     except OSError as exc:
         raise JsonResumeThemeError(
             "JSON Resume theme render input could not be prepared or cleaned up"

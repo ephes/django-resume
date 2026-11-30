@@ -1581,7 +1581,10 @@ Rendering validates and writes the portable JSON Resume document to a private
 temporary directory before acquiring the shared theme cache lock. Cache
 operations can proceed while export adapters prepare the document. Rendering
 then resolves the active generation and checks catalog pins under the lock,
-which it holds through converter execution and HTML output admission.
+which it holds through converter execution and HTML output admission. The
+temporary directory is removed afterwards. If removal fails while a pin,
+render or admission error propagates, that error keeps priority; a removal
+failure after successful rendering is reported as a cleanup error.
 
 The HTML output must be a regular UTF-8 file within
 ``DJANGO_RESUME_JSON_RESUME_RENDER_MAX_BYTES`` (default 5,000,000 bytes).
