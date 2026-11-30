@@ -311,7 +311,8 @@ def test_cleanup_failure_reports_primary_error_and_stage(
     )
     assert str(exc_info.value).splitlines() == [
         expected,
-        f"Could not remove staging file at {str(stage_path)!r}.",
+        f"Could not remove staging file at {str(stage_path)!r}: "
+        "synthetic cleanup failure",
     ]
     if phase == "replace":
         assert exc_info.value.__cause__ is primary_error

@@ -15,7 +15,7 @@ Unreleased
   underlying error.
 
 * Keep the original JSON Resume export diagnostic when temporary file cleanup
-  fails, and report the retained stage path.
+  fails, and report the retained stage path with the cleanup error.
 
 * Sync JSON Resume file exports and their destination directory before reporting
   success. If the directory sync fails, keep the visible export and report

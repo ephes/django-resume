@@ -112,7 +112,7 @@ class Command(BaseCommand):
                     if isinstance(exc, (CommandError, OSError)):
                         raise CommandError(
                             f"{exc}\nCould not remove staging file at "
-                            f"{str(temporary)!r}."
+                            f"{str(temporary)!r}: {cleanup_error}"
                         ) from exc
                     raise exc from cleanup_error
             raise
