@@ -63,10 +63,24 @@ def _diagnostic_validator():
     return validator_cls(schema)
 
 
+def _escape_path_character(character: str) -> str:
+    if character in ("/", "\\"):
+        return "\\" + character
+    if not character.isprintable():
+        return ascii(character)[1:-1]
+    return character
+
+
 def _error_location(path) -> str:
     location = ""
     for part in path:
-        component = str(part)[:MAX_LOCATION_LENGTH]
+        # One extra input character is enough to detect truncation even when
+        # none of the characters need escaping.
+        component = "".join(
+            _escape_path_character(character)
+            for character in str(part)[: MAX_LOCATION_LENGTH + 1]
+        )
+        component = component or r"\e"
         location += ("/" if location else "") + component
         if len(location) > MAX_LOCATION_LENGTH:
             return location[: MAX_LOCATION_LENGTH - 1] + "…"

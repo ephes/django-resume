@@ -43,6 +43,31 @@ def test_schema_bounds_unexpected_member_path():
     assert len(errors[0]) <= 256
 
 
+def test_schema_distinguishes_literal_and_nested_paths():
+    errors = validate_document(
+        {"work": [{"name": False}], "work/0/name": True, r"work\/0\/name": True}
+    )
+    assert errors == [
+        r"work\/0\/name: Additional property is not allowed.",
+        r"work\\\/0\\\/name: Additional property is not allowed.",
+        "work/0/name: Value is not of type 'string'.",
+    ]
+
+
+def test_schema_escapes_nonprintable_path_characters_before_bounding():
+    errors = validate_document(
+        {"field\n\x00\x1b\x85\u2028\ud800": True, "\n" * 200: True, "": True}
+    )
+    assert errors[0] == (
+        r"field\n\x00\x1b\x85\u2028\ud800: Additional property is not allowed."
+    )
+    assert errors[1].splitlines() == [errors[1]]
+    location = errors[1].split(": ", 1)[0]
+    assert len(location) <= 160
+    assert location.endswith("…")
+    assert errors[2] == r"\e: Additional property is not allowed."
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize("kind", ["many", "large"])
 def test_preview_and_cli_diagnostics_are_bounded(client, user, tmp_path, kind):

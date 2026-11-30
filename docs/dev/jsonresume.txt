@@ -1786,6 +1786,10 @@ Import preview and the import command collect at most 20 schema errors, in
 stable schema/input traversal order. At the limit they append a notice that
 further errors may be omitted, without probing for another error. Locations
 are limited to 160 characters and complete messages to 256 characters.
+Locations use slash-separated components. Within a component, literal slashes
+and backslashes appear as ``\/`` and ``\\``, non-printable characters use
+Python-style escapes such as ``\n`` and ``\u2028``, and an empty property
+name appears as ``\e``. The location limit applies after escaping.
 Type, pattern and unexpected-property diagnostics identify the location and
 constraint without rendering the invalid value. This avoids constructing
 large value representations before truncation. Schema validity and supported
