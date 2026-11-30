@@ -104,16 +104,23 @@ class Command(BaseCommand):
                     f"Could not stage JSON Resume export for {output!r}."
                 ) from None
             os.replace(temporary, destination)
-            # The temporary name is gone now; skip cleanup so a later failure
-            # cannot mask the durability error below.
-            temporary = None
-            try:
-                sync_directory(destination.parent)
-            except OSError as exc:
-                raise CommandError(
-                    f"Export is visible at {output!r}, but publication durability "
-                    "is uncertain; inspect the file before retrying."
-                ) from exc
-        finally:
+        except BaseException as exc:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    if isinstance(exc, (CommandError, OSError)):
+                        raise CommandError(
+                            f"{exc}\nCould not remove staging file at "
+                            f"{str(temporary)!r}."
+                        ) from exc
+                    raise exc from cleanup_error
+            raise
+
+        try:
+            sync_directory(destination.parent)
+        except OSError as exc:
+            raise CommandError(
+                f"Export is visible at {output!r}, but publication durability "
+                "is uncertain; inspect the file before retrying."
+            ) from exc

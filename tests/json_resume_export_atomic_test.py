@@ -2,6 +2,7 @@ import json
 import os
 import stat
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from django.core.management import call_command, CommandError
@@ -270,11 +271,50 @@ def test_export_sync_failure_reports_publication_outcome(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("phase", ["file-sync", "replace"])
+def test_cleanup_failure_reports_primary_error_and_stage(
+    export_resume, tmp_path, monkeypatch, phase
+):
+    output = tmp_path / "resume.json"
+    previous = {"basics": {"name": "Previous synthetic export"}}
+    output.write_text(json.dumps(previous), encoding="utf-8")
+    primary_error = OSError(f"synthetic {phase} failure")
+    stage_paths = []
+
+    def fail(*args):
+        raise primary_error
+
+    def fail_unlink(path, *, missing_ok):
+        assert missing_ok
+        stage_paths.append(path)
+        raise PermissionError("synthetic cleanup failure")
+
+    monkeypatch.setattr(os, "fsync" if phase == "file-sync" else "replace", fail)
+    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    with pytest.raises(CommandError) as exc_info:
+        export(output)
+
+    (stage_path,) = stage_paths
+    expected = (
+        f"Could not stage JSON Resume export for {str(output)!r}."
+        if phase == "file-sync"
+        else str(primary_error)
+    )
+    assert str(exc_info.value).splitlines() == [
+        expected,
+        f"Could not remove staging file at {str(stage_path)!r}.",
+    ]
+    if phase == "replace":
+        assert exc_info.value.__cause__ is primary_error
+    assert json.loads(output.read_bytes()) == previous
+    assert json.loads(stage_path.read_bytes())["basics"]["name"] == "Zoë 東京"
+    assert set(tmp_path.iterdir()) == {output, stage_path}
+
+
+@pytest.mark.django_db
 def test_directory_sync_failure_is_not_masked_by_cleanup(
     export_resume, tmp_path, monkeypatch
 ):
-    from pathlib import Path
-
     output = tmp_path / "resume.json"
     real_fsync = os.fsync
 

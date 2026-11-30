@@ -13,6 +13,9 @@ Unreleased
 * Reject incomplete JSON Resume staging writes before replacement. Report
   staging failures as command errors with the requested output path.
 
+* Keep the original JSON Resume export diagnostic when temporary file cleanup
+  fails, and report the retained stage path.
+
 * Sync JSON Resume file exports and their destination directory before reporting
   success. If the directory sync fails, keep the visible export and report
   uncertain durability; no cleanup after the replacement can mask that report.

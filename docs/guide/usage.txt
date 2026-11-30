@@ -183,8 +183,10 @@ unique temporary file beside the destination. The command syncs that file
 before atomic replacement, then syncs the destination directory before
 reporting success. A staging failure, including an incomplete write, reports
 the requested output path in a command error. A staging or replacement failure
-preserves an existing export and removes the temporary file. If the directory sync
-fails, the replacement remains visible and the command reports uncertain
+preserves an existing export. The command attempts to remove its temporary file
+and adds the stage path to the original diagnostic if removal fails. Handle a
+retained stage as private export data. If the directory sync fails after
+replacement, the new export remains visible and the command reports uncertain
 durability. Inspect the file before retrying.
 An unavailable or closed stderr stream does not change the file or validation
 outcome.
