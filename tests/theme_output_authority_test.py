@@ -142,6 +142,63 @@ def test_output_read_requires_one_descriptor_generation(cache, monkeypatch, muta
             themes.render_catalog_theme(SimpleNamespace(), "even")
 
 
+@pytest.mark.parametrize(
+    ("output", "message", "cause"),
+    [
+        ("valid", "output descriptor could not be closed", OSError),
+        ("changed", "output changed during read", type(None)),
+        ("invalid-utf8", "output could not be read as UTF-8 HTML", UnicodeDecodeError),
+    ],
+)
+def test_output_close_does_not_replace_admission_error(
+    cache, monkeypatch, output, message, cause
+):
+    output_path = None
+    output_fd = None
+    closed = []
+    original_open, original_read, original_close = os.open, os.read, os.close
+
+    def render(command, *, cwd, timeout, file_size_limit):
+        nonlocal output_path
+        output_path = Path(command[-1])
+        output_path.write_bytes(b"\xff" if output == "invalid-utf8" else b"<p>OK</p>")
+        return SimpleNamespace(returncode=0)
+
+    def open_file(path, flags, *args, **kwargs):
+        nonlocal output_fd
+        fd = original_open(path, flags, *args, **kwargs)
+        if path == output_path:
+            output_fd = fd
+        return fd
+
+    def read(fd, size):
+        chunk = original_read(fd, size)
+        if fd == output_fd and chunk.startswith(b"<") and output == "changed":
+            with output_path.open("ab") as stream:
+                stream.write(b"!")
+        return chunk
+
+    def close(fd):
+        nonlocal output_fd
+        original_close(fd)
+        if fd == output_fd:
+            output_fd = None
+            closed.append(fd)
+            raise OSError(f"synthetic close failure for {output_path}")
+
+    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(os, "open", open_file)
+    monkeypatch.setattr(os, "read", read)
+    monkeypatch.setattr(os, "close", close)
+
+    with pytest.raises(themes.JsonResumeThemeError, match=message) as failure:
+        themes.render_catalog_theme(SimpleNamespace(), "even")
+    assert isinstance(failure.value.__cause__, cause)
+    assert len(closed) == 1
+    assert str(output_path) not in str(failure.value)
+    assert not output_path.parent.exists()
+
+
 @pytest.mark.parametrize("size", [32, 8192])
 def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
     import sys

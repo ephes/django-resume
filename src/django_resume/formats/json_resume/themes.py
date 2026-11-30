@@ -942,6 +942,7 @@ def _render_theme_html(
             | getattr(os, "O_BINARY", 0)
         )
         descriptor = os.open(output_path, flags)
+        admitted = False
         try:
             opened = os.fstat(descriptor)
             if not stat.S_ISREG(opened.st_mode) or (
@@ -970,13 +971,21 @@ def _render_theme_html(
                 or len(content) != final.st_size
             ):
                 raise JsonResumeThemeError("Theme render output changed during read")
+            if len(content) > max_bytes:
+                raise JsonResumeThemeError(
+                    f"Theme render output exceeds maximum size of {max_bytes} bytes"
+                )
+            html = content.decode("utf-8")
+            admitted = True
         finally:
-            os.close(descriptor)
-        if len(content) > max_bytes:
-            raise JsonResumeThemeError(
-                f"Theme render output exceeds maximum size of {max_bytes} bytes"
-            )
-        html = content.decode("utf-8")
+            try:
+                os.close(descriptor)
+            except OSError as exc:
+                # Preserve an admission error that is already propagating.
+                if admitted:
+                    raise JsonResumeThemeError(
+                        "Theme render output descriptor could not be closed"
+                    ) from exc
     except FileNotFoundError as exc:
         raise JsonResumeThemeError(
             "Theme render did not write an HTML output file"

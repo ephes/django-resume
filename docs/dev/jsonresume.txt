@@ -1594,7 +1594,10 @@ those open flags still require matching regular-file descriptor identity before
 any read. After reading, descriptor size, mtime, ctime and consumed bytes must
 still match. In-place writes, truncation and atomic pathname replacement during
 the read are refused (replacement unlinks the admitted inode and changes ctime).
-A stable opened file succeeds. Theme code remains trusted server-side code.
+The descriptor is closed after the size and UTF-8 checks. A close error on
+otherwise valid output returns a dedicated diagnostic. If output admission
+fails, its original diagnostic takes priority over any close error. Theme
+code remains trusted server-side code.
 
 Theme selection and concurrent integration edits
 ------------------------------------------------
