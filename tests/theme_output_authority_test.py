@@ -1,6 +1,7 @@
-"""Output admission follows the opened file, including renderer replacements."""
+"""Private render input staging and HTML output admission regressions."""
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,38 @@ from django_resume.formats.json_resume import themes
 from . import theme_generation_test
 
 cache = theme_generation_test.cache
+
+
+def test_short_render_input_write_stops_before_cache_lock(cache, monkeypatch):
+    input_paths = []
+    original_open = Path.open
+
+    @contextmanager
+    def short_write_stream(path, mode, *args, **kwargs):
+        with original_open(path, mode, *args, **kwargs) as stream:
+            yield SimpleNamespace(write=lambda data: stream.write(data[:-1]))
+
+    def open_file(path, mode="r", *args, **kwargs):
+        if path.name == "resume.json" and "w" in mode:
+            input_paths.append(path)
+            return short_write_stream(path, mode, *args, **kwargs)
+        return original_open(path, mode, *args, **kwargs)
+
+    def unexpected_lock():
+        pytest.fail("Cache lock requested after incomplete input write")
+
+    def unexpected_renderer(*args, **kwargs):
+        pytest.fail("Renderer started after incomplete input write")
+
+    monkeypatch.setattr(Path, "open", open_file)
+    monkeypatch.setattr(themes, "_theme_cache_lock", unexpected_lock)
+    monkeypatch.setattr(themes, "_run_process", unexpected_renderer)
+
+    with pytest.raises(themes.JsonResumeThemeError, match="Short write"):
+        themes.render_catalog_theme(SimpleNamespace(), "even")
+
+    assert len(input_paths) == 1
+    assert not input_paths[0].parent.exists()
 
 
 @pytest.mark.parametrize("replacement", ["symlink", "fifo", "regular", "growing"])

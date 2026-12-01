@@ -870,9 +870,11 @@ def _render_theme(
         try:
             _chmod_owner_only(tmp_path, directory=True)
             resume_path = tmp_path / "resume.json"
-            resume_path.write_text(
-                json.dumps(document, ensure_ascii=False), encoding="utf-8"
-            )
+            input_bytes = json.dumps(document, ensure_ascii=False).encode("utf-8")
+            if resume_path.write_bytes(input_bytes) != len(input_bytes):
+                raise JsonResumeThemeError(
+                    "Short write while preparing JSON Resume theme render input"
+                )
             _chmod_owner_only(resume_path)
             with _theme_cache_lock() as target:
                 if entry is not None and not _catalog_theme_installed(target, entry):

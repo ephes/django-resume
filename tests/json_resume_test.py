@@ -1837,14 +1837,16 @@ def test_render_theme_writes_portable_resume_and_returns_html(
     resumed_bin.write_text("#!/usr/bin/env node\n", encoding="utf-8")
     user.save()
     resume = Resume.objects.create(name="Jane", slug="jane-theme", owner=user)
-    IdentityPlugin().data.set_data(resume, {"name": "Jane Doe"})
+    IdentityPlugin().data.set_data(resume, {"name": "Jane Dœ"})
     resume.save()
     written_resume = {}
 
     def fake_run(command, *, cwd, timeout, file_size_limit):
         resume_path = Path(command[2])
         output_path = Path(command[command.index("--output") + 1])
-        written_resume.update(json.loads(resume_path.read_text(encoding="utf-8")))
+        input_bytes = resume_path.read_bytes()
+        assert "Jane Dœ".encode("utf-8") in input_bytes
+        written_resume.update(json.loads(input_bytes.decode("utf-8")))
         output_path.write_text("<html><body>Even Jane</body></html>", encoding="utf-8")
         return json_resume_themes.subprocess.CompletedProcess(command, 0, "", "")
 
@@ -1854,7 +1856,7 @@ def test_render_theme_writes_portable_resume_and_returns_html(
 
     assert rendered.html == "<html><body>Even Jane</body></html>"
     assert rendered.theme_name == "jsonresume-theme-even"
-    assert written_resume["basics"]["name"] == "Jane Doe"
+    assert written_resume["basics"]["name"] == "Jane Dœ"
     assert written_resume["basics"]["location"] == {
         "address": "",
         "postalCode": "",
