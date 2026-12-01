@@ -5,6 +5,12 @@ Changelog
 Unreleased
 ----------
 
+* Stage, replace and sync JSON Resume file exports through the same directory
+  descriptor, so a moved destination directory cannot redirect the sync.
+
+* Preserve schema rejection and empty stdout when the JSON Resume export
+  report cannot be written to stderr.
+
 * Refuse incomplete writes of the private JSON Resume render input before
   acquiring the theme cache lock or starting the renderer.
 

@@ -180,16 +180,20 @@ is written to stderr. The command exits non-zero if the document fails
 validation against the pinned JSON Resume v1.0.0 schema and writes no output.
 For ``--output FILE``, the complete UTF-8 document is written and flushed to a
 unique temporary file beside the destination. The command syncs that file
-before atomic replacement, then syncs the destination directory before
-reporting success. A staging failure, including an incomplete write, reports
-the requested output path and the underlying error in a command error. A staging or replacement failure
-preserves an existing export. The command attempts to remove its temporary file
+before atomic replacement, then syncs the same open directory used for
+staging and replacement. If the directory is moved during export, the file
+follows that directory. A staging failure, including an incomplete write,
+reports the requested output path and the underlying error in a command error.
+A staging or replacement failure preserves an existing export. The command
+attempts to remove its temporary file
 and adds the stage path to the original diagnostic if removal fails. Handle a
 retained stage as private export data. If the directory sync fails after
-replacement, the new export remains visible and the command reports uncertain
-durability. Inspect the file before retrying.
-An unavailable or closed stderr stream does not change the file or validation
-outcome.
+replacement or the platform lacks directory descriptor support, the command
+leaves the published file in place and reports uncertain durability. Inspect
+the file before retrying.
+The command preserves the export outcome when stderr is unavailable or closed.
+If schema validation fails, stdout stays empty even when the validation report
+cannot be written to stderr.
 Published files use owner-only permissions, as exports can
 contain private plugin settings; replacement does not preserve an existing
 file's mode or group. Symlinks are followed to their target; other existing

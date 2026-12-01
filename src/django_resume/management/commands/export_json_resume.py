@@ -1,8 +1,9 @@
 import json
 import os
-from contextlib import nullcontext, suppress
+import stat
+from contextlib import suppress
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from secrets import token_hex
 
 from django.core.management.base import BaseCommand, CommandError
 
@@ -10,7 +11,9 @@ from ...formats.json_resume.export import export_resume
 from ...interchange.coordinator import PathConflictError
 from ...interchange.report import ExportReport
 from ...models import Resume
-from ._plugin_publication import sync_directory
+
+
+_SUPPORTS_DIRECTORY_FD = {os.open, os.rename, os.stat, os.unlink} <= os.supports_dir_fd
 
 
 class Command(BaseCommand):
@@ -43,11 +46,11 @@ class Command(BaseCommand):
             payload = json.dumps(result.document, indent=2, ensure_ascii=False)
             self._publish_file(output, payload)
 
-        # File exports have their own outcome even if stderr is unavailable.
+        # Diagnostics must not replace the export outcome.
         # A CLI started with fd 2 closed has sys.stderr set to None.
         stderr_missing = getattr(self.stderr, "_out", self.stderr) is None
-        if not (output and stderr_missing):
-            with suppress(OSError, ValueError) if output else nullcontext():
+        if not stderr_missing:
+            with suppress(OSError, ValueError):
                 self._write_report(report)
                 if output and report.valid:
                     self.stderr.write(self.style.SUCCESS(f"Wrote {output}"))
@@ -80,20 +83,57 @@ class Command(BaseCommand):
     @staticmethod
     def _publish_file(output: str, payload: str) -> None:
         destination = Path(output).resolve()
-        if destination.exists() and not destination.is_file():
-            raise CommandError("--output must name a regular file.")
+        directory_fd = None
+        if _SUPPORTS_DIRECTORY_FD:
+            try:
+                directory_fd = os.open(
+                    destination.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+                )
+            except OSError as exc:
+                raise CommandError(
+                    f"Could not stage JSON Resume export for {output!r}: {exc}"
+                ) from exc
+
+        try:
+            Command._stage_and_replace(output, destination, payload, directory_fd)
+            try:
+                if directory_fd is None:
+                    raise OSError("directory descriptors are unavailable")
+                os.fsync(directory_fd)
+            except OSError as exc:
+                raise CommandError(
+                    f"Export is visible at {output!r}, but publication durability "
+                    "is uncertain; inspect the file before retrying."
+                ) from exc
+        finally:
+            if directory_fd is not None:
+                # This read-only descriptor has no writes to flush on close.
+                with suppress(OSError):
+                    os.close(directory_fd)
+
+    @staticmethod
+    def _stage_and_replace(
+        output: str, destination: Path, payload: str, directory_fd: int | None
+    ) -> None:
+        # Relative operations keep staging, replacement and cleanup in the
+        # directory that will be synced, even if its pathname changes.
+        target = destination if directory_fd is None else Path(destination.name)
+        with suppress(FileNotFoundError):
+            if not stat.S_ISREG(os.stat(target, dir_fd=directory_fd).st_mode):
+                raise CommandError("--output must name a regular file.")
+
+        stage = target.with_name(f".resume-export-{token_hex(16)}.tmp")
         temporary = None
+
+        def open_stage(path: str, flags: int) -> int:
+            nonlocal temporary
+            fd = os.open(path, flags, 0o600, dir_fd=directory_fd)
+            temporary = path
+            return fd
+
         try:
             try:
-                with NamedTemporaryFile(
-                    mode="w",
-                    encoding="utf-8",
-                    dir=destination.parent,
-                    prefix=f".{destination.name}.",
-                    suffix=".tmp",
-                    delete=False,
-                ) as handle:
-                    temporary = Path(handle.name)
+                with open(stage, "x", encoding="utf-8", opener=open_stage) as handle:
                     document = payload + "\n"
                     if handle.write(document) != len(document):
                         raise OSError("short write")
@@ -103,24 +143,18 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Could not stage JSON Resume export for {output!r}: {stage_error}"
                 ) from stage_error
-            os.replace(temporary, destination)
+            os.replace(stage, target, src_dir_fd=directory_fd, dst_dir_fd=directory_fd)
         except BaseException as exc:
             if temporary is not None:
                 try:
-                    temporary.unlink(missing_ok=True)
+                    with suppress(FileNotFoundError):
+                        os.unlink(temporary, dir_fd=directory_fd)
                 except OSError as cleanup_error:
                     if isinstance(exc, (CommandError, OSError)):
+                        stage_path = destination.parent / temporary
                         raise CommandError(
                             f"{exc}\nCould not remove staging file at "
-                            f"{str(temporary)!r}: {cleanup_error}"
+                            f"{str(stage_path)!r}: {cleanup_error}"
                         ) from exc
                     raise exc from cleanup_error
             raise
-
-        try:
-            sync_directory(destination.parent)
-        except OSError as exc:
-            raise CommandError(
-                f"Export is visible at {output!r}, but publication durability "
-                "is uncertain; inspect the file before retrying."
-            ) from exc

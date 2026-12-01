@@ -2,7 +2,6 @@ import json
 import os
 import stat
 from io import StringIO
-from pathlib import Path
 
 import pytest
 from django.core.management import call_command, CommandError
@@ -74,7 +73,7 @@ def test_closed_diagnostics_preserve_file_export_outcome(
             run()
     elif outcome == "replace-fails":
 
-        def reject_replace(*args):
+        def reject_replace(*args, **kwargs):
             raise OSError("synthetic replacement failure")
 
         monkeypatch.setattr(os, "replace", reject_replace)
@@ -89,6 +88,30 @@ def test_closed_diagnostics_preserve_file_export_outcome(
     else:
         assert output.read_bytes() == previous
     assert list(tmp_path.iterdir()) == [output]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("closed", [True, False], ids=["closed", "missing"])
+def test_unavailable_stderr_preserves_stdout_schema_rejection(
+    export_resume, monkeypatch, closed
+):
+    from django_resume.formats.json_resume import export as exporter
+
+    monkeypatch.setattr(
+        exporter, "validate_document", lambda document: ["synthetic schema error"]
+    )
+    stdout = StringIO()
+    options = {"stdout": stdout}
+    if closed:
+        stderr = StringIO()
+        stderr.close()
+        options["stderr"] = stderr
+    else:
+        monkeypatch.setattr("sys.stderr", None)
+
+    with pytest.raises(CommandError, match="failed JSON Resume schema validation"):
+        call_command("export_json_resume", "unicode-export", **options)
+    assert stdout.getvalue() == ""
 
 
 @pytest.mark.django_db
@@ -111,8 +134,6 @@ def test_failed_export_preserves_previous_bytes(
 ):
     from django_resume.management.commands import export_json_resume as command
     import builtins
-    import os
-    import tempfile
 
     output = tmp_path / "resume.json"
     previous = b"previous complete export\n\xff"
@@ -122,7 +143,6 @@ def test_failed_export_preserves_previous_bytes(
         destination = tmp_path / "link.json"
         destination.symlink_to(output)
     real_open = builtins.open
-    real_temporary = getattr(command, "NamedTemporaryFile", tempfile.NamedTemporaryFile)
     injected = []
 
     class FailingWriter:
@@ -160,18 +180,10 @@ def test_failed_export_preserves_previous_bytes(
         def failing_open(*args, **kwargs):
             return FailingWriter(real_open(*args, **kwargs))
 
-        # Also exercise this regression against the original direct-open code.
         monkeypatch.setattr(command, "open", failing_open, raising=False)
-
-        def failing_temporary(*args, **kwargs):
-            return FailingWriter(real_temporary(*args, **kwargs))
-
-        monkeypatch.setattr(
-            command, "NamedTemporaryFile", failing_temporary, raising=False
-        )
     else:
 
-        def fail_replace(*args):
+        def fail_replace(*args, **kwargs):
             injected.append(failure)
             raise OSError("injected replace")
 
@@ -280,6 +292,68 @@ def test_export_sync_failure_reports_publication_outcome(
 
 
 @pytest.mark.django_db
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX directory descriptors")
+@pytest.mark.parametrize("move_before_replace", [False, True])
+def test_export_syncs_directory_used_for_replacement(
+    export_resume, tmp_path, monkeypatch, move_before_replace
+):
+    parent = tmp_path / "exports"
+    moved = tmp_path / "moved"
+    parent.mkdir()
+    output = parent / "resume.json"
+    output.write_bytes(b"previous export")
+    original_directory = parent.stat()
+    real_replace = os.replace
+    real_fsync = os.fsync
+    synced_directories = []
+
+    def move_parent():
+        parent.rename(moved)
+        parent.mkdir()
+        output.write_bytes(b"unrelated export")
+
+    def replace(src, dst, **kwargs):
+        if move_before_replace:
+            move_parent()
+        real_replace(src, dst, **kwargs)
+        if not move_before_replace:
+            move_parent()
+
+    def fsync(fd):
+        info = os.fstat(fd)
+        if stat.S_ISDIR(info.st_mode):
+            synced_directories.append(info)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "fsync", fsync)
+    export(output)
+
+    (synced_directory,) = synced_directories
+    assert os.path.samestat(synced_directory, original_directory)
+    assert output.read_bytes() == b"unrelated export"
+    moved_output = moved / output.name
+    assert json.loads(moved_output.read_bytes())["basics"]["name"] == "Zoë 東京"
+    assert list(moved.iterdir()) == [moved_output]
+
+
+@pytest.mark.django_db
+def test_export_without_directory_descriptors_reports_uncertain_durability(
+    export_resume, tmp_path, monkeypatch
+):
+    from django_resume.management.commands import export_json_resume as command
+
+    monkeypatch.setattr(command, "_SUPPORTS_DIRECTORY_FD", False)
+    output = tmp_path / "resume.json"
+
+    with pytest.raises(CommandError, match="visible.*durability is uncertain"):
+        export(output)
+
+    assert json.loads(output.read_bytes())["basics"]["name"] == "Zoë 東京"
+    assert list(tmp_path.iterdir()) == [output]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("phase", ["file-sync", "replace"])
 def test_cleanup_failure_reports_primary_error_and_stage(
     export_resume, tmp_path, monkeypatch, phase
@@ -290,16 +364,15 @@ def test_cleanup_failure_reports_primary_error_and_stage(
     primary_error = OSError(f"synthetic {phase} failure")
     stage_paths = []
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise primary_error
 
-    def fail_unlink(path, *, missing_ok):
-        assert missing_ok
-        stage_paths.append(path)
+    def fail_unlink(path, *, dir_fd=None):
+        stage_paths.append(output.parent / path)
         raise PermissionError("synthetic cleanup failure")
 
     monkeypatch.setattr(os, "fsync" if phase == "file-sync" else "replace", fail)
-    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    monkeypatch.setattr(os, "unlink", fail_unlink)
     with pytest.raises(CommandError) as exc_info:
         export(output)
 
@@ -335,11 +408,11 @@ def test_directory_sync_failure_is_not_masked_by_cleanup(
             raise OSError("synthetic directory sync failure")
         real_fsync(fd)
 
-    def unlink(self, missing_ok=False):
+    def unlink(*args, **kwargs):
         raise PermissionError("synthetic cleanup failure")
 
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(Path, "unlink", unlink)
+    monkeypatch.setattr(os, "unlink", unlink)
     with pytest.raises(CommandError, match="visible.*durability is uncertain"):
         export(output)
     assert json.loads(output.read_bytes())["basics"]["name"] == "Zoë 東京"
