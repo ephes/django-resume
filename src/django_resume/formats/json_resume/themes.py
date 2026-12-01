@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -299,18 +300,17 @@ def _read_manifest(path: Path) -> dict | None:
         data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
         if not isinstance(data, dict):
             raise ValueError("manifest must be an object")
-        pending: list[tuple[dict | list, int]] = [(data, 1)]
-        while pending:
-            value, depth = pending.pop()
-            if depth > _METADATA_MAX_DEPTH:
-                raise ValueError("manifest too deep")
-            children = value.values() if isinstance(value, dict) else value
-            if isinstance(value, (dict, list)):
-                pending.extend(
-                    (child, depth + 1)
-                    for child in children
-                    if isinstance(child, (dict, list))
-                )
+        stack: list[Iterator[Any]] = [iter(data.values())]
+        while stack:
+            for child in stack[-1]:
+                if not isinstance(child, (dict, list)):
+                    continue
+                if len(stack) >= _METADATA_MAX_DEPTH:
+                    raise ValueError("manifest too deep")
+                stack.append(iter(child.values() if isinstance(child, dict) else child))
+                break
+            else:
+                stack.pop()
         return data
     except FileNotFoundError:
         return None

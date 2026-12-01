@@ -1,6 +1,8 @@
 """Damaged/restored caches never acquire renderer or installer authority."""
 
+import json
 import os
+import tracemalloc
 from types import SimpleNamespace
 
 import pytest
@@ -105,6 +107,53 @@ def test_metadata_reader_bounds_growth(cache, monkeypatch):
         themes._generation_requirements(cache)
     assert sum(sizes) <= 1024 * 1024 + 1
     monkeypatch.setattr(themes.os, "read", original_read)
+
+
+def test_manifest_depth_check_memory_is_bounded_by_nesting(tmp_path, monkeypatch):
+    manifest = tmp_path / "package.json"
+    document = {"extension": [{} for _ in range(50_000)]}
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+    loads = json.loads
+    was_tracing = tracemalloc.is_tracing()
+    baseline = 0
+
+    def decode(*args, **kwargs):
+        nonlocal baseline
+        decoded = loads(*args, **kwargs)
+        # Measure the depth check after the parser has allocated the document.
+        tracemalloc.reset_peak()
+        baseline = tracemalloc.get_traced_memory()[0]
+        return decoded
+
+    with monkeypatch.context() as patch:
+        patch.setattr(themes.json, "loads", decode)
+        if not was_tracing:
+            tracemalloc.start()
+        try:
+            admitted = themes._read_manifest(manifest)
+            extra_bytes = tracemalloc.get_traced_memory()[1] - baseline
+        finally:
+            if not was_tracing:
+                tracemalloc.stop()
+
+    assert admitted == document
+    assert extra_bytes <= 64 * 1024
+
+
+@pytest.mark.parametrize("depth", [64, 65])
+def test_manifest_container_depth_limit(tmp_path, depth):
+    manifest = tmp_path / "package.json"
+    value = {}
+    for _ in range(depth - 2):
+        value = [value]
+    document = {"extension": value}
+    manifest.write_text(json.dumps(document), encoding="utf-8")
+
+    if depth == 64:
+        assert themes._read_manifest(manifest) == document
+    else:
+        with pytest.raises(themes.JsonResumeThemeError, match="Invalid .* manifest"):
+            themes._read_manifest(manifest)
 
 
 def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):

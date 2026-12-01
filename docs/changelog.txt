@@ -8,6 +8,8 @@ Unreleased
 * Refuse incomplete writes of the private JSON Resume render input before
   acquiring the theme cache lock or starting the renderer.
 
+* Bound the theme cache manifest nesting check's auxiliary memory by depth.
+
 * Escape literal slashes, backslashes and non-printable characters in JSON
   Resume schema diagnostic paths before applying the location limit.
 

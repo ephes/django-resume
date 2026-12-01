@@ -1753,6 +1753,8 @@ Root and installed-package ``package.json`` files are opened without following
 links, admitted as regular files and read from the same descriptor with a
 1 MiB cap (including growth detection). Duplicate JSON members, non-object
 roots, invalid encoding and nesting beyond 64 container levels are refused.
+The nesting check keeps one iterator per open object or array, so its
+auxiliary memory depends on nesting depth.
 Absent manifests remain distinguishable from corrupted manifests: missing
 packages are unavailable, whereas corrupted metadata raises
 ``JsonResumeThemeError``. No install or render starts from uncertain metadata;
