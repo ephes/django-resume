@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ----------
 
+0.5.0 - 2026-12-01
+------------------
+
 * Stage, replace and sync JSON Resume file exports through the same directory
   descriptor, so a moved destination directory cannot redirect the sync.
 
