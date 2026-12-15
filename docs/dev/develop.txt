@@ -123,7 +123,8 @@ Run the full local validation suite with:
 
 GitHub Actions (``.github/workflows/ci.yml``) runs the same checks in
 check-only mode (``ruff check``, ``ruff format --check``, mypy, pytest with
-coverage) plus ``npx vitest run`` on every push and pull request. The
+coverage) plus ``npx vitest run`` when started manually (``workflow_dispatch``;
+it does not run on push or pull request). The
 synthetic Playwright editor suite also runs in CI; the live-server Playwright
 suite is separate. Run the editor suite locally with::
 
