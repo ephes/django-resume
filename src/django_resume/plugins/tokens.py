@@ -120,7 +120,7 @@ def generate_random_string(length=20) -> str:
 class HTMLLinkWidget(forms.Widget):
     def render(self, name, value, attrs=None, renderer=None) -> SafeString:
         if not value:
-            return format_html("")
+            return SafeString("")
         return format_html(
             '<a href="{}" target="_blank" rel="noreferrer noopener">{}</a>',
             value,

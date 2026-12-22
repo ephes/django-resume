@@ -1,5 +1,8 @@
-from tests.editor_helpers import post_current_editor
+import html
+import re
 from datetime import timedelta
+
+from tests.editor_helpers import post_current_editor
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -330,3 +333,40 @@ def test_admin_unstored_token_requirement_starts_checked(client, resume):
     response = client.get(TokenPlugin().admin.get_change_url(resume.pk))
     assert response.status_code == 200
     assert response.context["flat_form"]["token_required"].value() is True
+
+
+def _hidden_values(content: str) -> dict[str, str]:
+    values = {}
+    for tag in re.findall(r"<input[^>]*>", content):
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        if "name" in attrs:
+            values[attrs["name"]] = html.unescape(attrs.get("value", ""))
+    return values
+
+
+@pytest.mark.django_db
+def test_owner_creates_and_updates_token_in_admin(client, resume):
+    """The link widget submits nothing, so the bound form renders it empty."""
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    client.force_login(resume.owner)
+    admin = TokenPlugin().admin
+    post_url = admin.get_change_item_post_url(resume.pk)
+
+    add_form = client.get(admin.get_item_add_form_url(resume.pk)).content.decode()
+    created = _hidden_values(add_form) | {"receiver": "Synthetic Receiver"}
+    response = client.post(post_url, created)
+    assert response.status_code == 200
+    resume.refresh_from_db()
+    [item] = resume.plugin_data["token"]["items"]
+    assert (item["token"], item["receiver"]) == (
+        created["token"],
+        "Synthetic Receiver",
+    )
+
+    updated = _hidden_values(response.content.decode()) | {"receiver": "Renamed"}
+    assert client.post(post_url, updated).status_code == 200
+    resume.refresh_from_db()
+    [item] = resume.plugin_data["token"]["items"]
+    assert (item["token"], item["receiver"]) == (created["token"], "Renamed")
