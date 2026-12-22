@@ -1,22 +1,9 @@
-import errno
 import hashlib
-import http.client
 import json
-import math
-import os
-import stat
-import ipaddress
-import socket
-import ssl
-import string
-import time
-from threading import Event, Timer
-from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, cast
-from urllib.parse import quote, urljoin, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.forms import CharField, Form
@@ -28,6 +15,7 @@ from ...interchange.coordinator import (
     PathConflictError,
     build_document,
     collect_adapters,
+    find_adapter,
 )
 from ...interchange.conflicts import detect_path_conflicts
 from ...interchange.pointer import get_pointer, has_pointer, validate_pointer
@@ -49,15 +37,28 @@ from .export import (
     third_party_meta,
 )
 from .mapping import is_filled, unimported_item_fields
-from .validation import MAX_NESTING_DEPTH, drop_empty_dates, validate_document
+from .parsing import (
+    MAX_INPUT_BYTES as MAX_INPUT_BYTES,
+    MAX_INTEGER_DIGITS as MAX_INTEGER_DIGITS,
+    JsonResumeImportError,
+    check_nesting_depth,
+    coerce_document,
+    load_document,
+    load_document_bytes as load_document_bytes,
+)
+from .url_fetch import (
+    MAX_URL_REDIRECTS as MAX_URL_REDIRECTS,
+    URL_FETCH_TIMEOUT_SECONDS as URL_FETCH_TIMEOUT_SECONDS,
+    URL_FETCH_TOTAL_SECONDS as URL_FETCH_TOTAL_SECONDS,
+    load_document_url as load_document_url,
+)
+from .validation import (
+    MAX_NESTING_DEPTH as MAX_NESTING_DEPTH,
+    drop_empty_dates,
+    validate_document,
+)
 
 FORMAT_ID = "json_resume"
-MAX_INPUT_BYTES = 2 * 1024 * 1024
-MAX_INTEGER_DIGITS = 4300
-URL_FETCH_TIMEOUT_SECONDS = 10
-URL_FETCH_TOTAL_SECONDS = 15
-MAX_URL_REDIRECTS = 5
-
 # Only built-ins use these item identity/order-type checks. Extensions may
 # have their own item schema and retain their opaque round-trip payloads.
 BUILTIN_LIST_PLUGINS = frozenset(
@@ -74,434 +75,10 @@ BUILTIN_LIST_PLUGINS = frozenset(
 )
 
 
-class JsonResumeImportError(ValueError):
-    """Raised when a JSON Resume document cannot be imported."""
-
-    def __init__(self, message: str, *, field: str | None = None) -> None:
-        super().__init__(message)
-        self.field = field
-
-
 @dataclass
 class JsonResumeImport:
     resume: Resume | None
     report: ImportReport
-
-
-@dataclass(frozen=True)
-class _ResolvedImportURL:
-    url: str
-    scheme: str
-    hostname: str
-    port: int
-    address: str
-    request_target: str
-    host_header: str
-
-
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise JsonResumeImportError(f"Duplicate JSON object key {key!r}")
-        result[key] = value
-    return result
-
-
-def _coerce_document(document: object) -> dict:
-    if not isinstance(document, dict):
-        raise JsonResumeImportError("JSON Resume document must be an object")
-    return document
-
-
-def _finite_json_number(token: str) -> float:
-    value = float(token)
-    if not math.isfinite(value):
-        raise JsonResumeImportError("Non-finite JSON number is not supported")
-    return value
-
-
-def _json_integer(token: str) -> int:
-    # A fixed ceiling also applies when the interpreter's digit limit is disabled.
-    if len(token.lstrip("-")) > MAX_INTEGER_DIGITS:
-        raise JsonResumeImportError("JSON integer exceeds supported limits")
-    try:
-        return int(token)
-    except ValueError as exc:
-        raise JsonResumeImportError("JSON integer exceeds supported limits") from exc
-
-
-def _check_nesting_depth(document: dict) -> None:
-    """Count container levels iteratively, with the root object at depth one."""
-    stack: list[Iterator[Any]] = [iter(document.values())]
-    while stack:
-        for child in stack[-1]:
-            if not isinstance(child, (dict, list)):
-                continue
-            if len(stack) >= MAX_NESTING_DEPTH:
-                raise JsonResumeImportError(
-                    f"Input exceeds maximum nesting depth of {MAX_NESTING_DEPTH}"
-                )
-            stack.append(iter(child.values() if isinstance(child, dict) else child))
-            break
-        else:
-            stack.pop()
-
-
-def _loads_document(text: str) -> dict:
-    try:
-        document = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=_finite_json_number,
-            parse_float=_finite_json_number,
-            parse_int=_json_integer,
-        )
-    except RecursionError as exc:
-        raise JsonResumeImportError("Input nesting exceeds supported limits") from exc
-    except json.JSONDecodeError as exc:
-        raise JsonResumeImportError(f"Invalid JSON: {exc}") from exc
-    document = _coerce_document(document)
-    _check_nesting_depth(document)
-    return document
-
-
-def load_document(path: str | Path) -> dict:
-    input_path = Path(path)
-    try:
-        # Nonblocking open avoids waiting for a FIFO writer before fstat.
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
-        fd = os.open(input_path, flags)
-        try:
-            opened = os.fstat(fd)
-            if not stat.S_ISREG(opened.st_mode):
-                raise JsonResumeImportError(
-                    f"Could not read {input_path}: input must be a regular file"
-                )
-            stream = os.fdopen(fd, "rb")
-        except BaseException:
-            os.close(fd)
-            raise
-        with stream:
-            data = stream.read(MAX_INPUT_BYTES + 1)
-            if len(data) <= MAX_INPUT_BYTES:
-                final = os.fstat(fd)
-                if (
-                    len(data) != opened.st_size
-                    or final.st_size != opened.st_size
-                    or final.st_mtime_ns != opened.st_mtime_ns
-                ):
-                    raise JsonResumeImportError(
-                        f"Could not read {input_path}: input changed during read"
-                    )
-                # A rewrite can restore mtime, and ctime is unreliable (Windows
-                # reports creation time; renaming the open inode updates it),
-                # so always confirm the bytes with a second bounded read.
-                stream.seek(0)
-                reread = stream.read(MAX_INPUT_BYTES + 1)
-                checked = os.fstat(fd)
-                if reread != data or (checked.st_size, checked.st_mtime_ns) != (
-                    final.st_size,
-                    final.st_mtime_ns,
-                ):
-                    raise JsonResumeImportError(
-                        f"Could not read {input_path}: input changed during read"
-                    )
-    except OSError as exc:
-        raise JsonResumeImportError(f"Could not read {input_path}: {exc}") from exc
-    return load_document_bytes(data, source=str(input_path))
-
-
-def load_document_bytes(data: bytes, *, source: str = "input") -> dict:
-    if len(data) > MAX_INPUT_BYTES:
-        raise JsonResumeImportError(
-            f"Input exceeds maximum size of {MAX_INPUT_BYTES} bytes"
-        )
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise JsonResumeImportError(f"Invalid UTF-8 in {source}: {exc}") from exc
-    return _loads_document(text)
-
-
-def _is_public_address(address: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return (
-        ip.is_global
-        and not ip.is_loopback
-        and not ip.is_link_local
-        and not ip.is_private
-        and not ip.is_multicast
-        and not ip.is_reserved
-        and not ip.is_unspecified
-    )
-
-
-def _validate_import_url(url: str) -> _ResolvedImportURL:
-    try:
-        parsed = urlsplit(url)
-        username, password = parsed.username, parsed.password
-        hostname, port = parsed.hostname, parsed.port
-    except ValueError as exc:
-        raise JsonResumeImportError(
-            "Invalid JSON Resume URL authority", field="source_url"
-        ) from exc
-    if parsed.scheme not in {"http", "https"}:
-        raise JsonResumeImportError(
-            "JSON Resume URL must use http or https", field="source_url"
-        )
-    if username or password:
-        raise JsonResumeImportError(
-            "JSON Resume URL must not include credentials", field="source_url"
-        )
-    if not hostname:
-        raise JsonResumeImportError(
-            "JSON Resume URL must include a host", field="source_url"
-        )
-    request_target = parsed.path or "/"
-    if parsed.query:
-        request_target = f"{request_target}?{parsed.query}"
-    try:
-        hostname = hostname.encode("idna").decode("ascii")
-        # Keep existing percent escapes and delimiters.
-        request_target = quote(request_target, safe=string.punctuation)
-    except UnicodeError as exc:
-        raise JsonResumeImportError(
-            "JSON Resume URL cannot be encoded", field="source_url"
-        ) from exc
-    if port is None:
-        port = 443 if parsed.scheme == "https" else 80
-    try:
-        resolved = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except OSError as exc:
-        raise JsonResumeImportError(
-            f"Could not resolve JSON Resume URL: {exc}", field="source_url"
-        ) from exc
-    if not resolved:
-        raise JsonResumeImportError(
-            "Could not resolve JSON Resume URL", field="source_url"
-        )
-    address = str(resolved[0][4][0])
-    for _family, _type, _proto, _canonname, sockaddr in resolved:
-        if not _is_public_address(str(sockaddr[0])):
-            raise JsonResumeImportError(
-                "JSON Resume URL host must resolve to a public address",
-                field="source_url",
-            )
-    host_header = hostname
-    if ":" in host_header and not host_header.startswith("["):
-        host_header = f"[{host_header}]"
-    default_port = 443 if parsed.scheme == "https" else 80
-    if port != default_port:
-        host_header = f"{host_header}:{port}"
-    return _ResolvedImportURL(
-        url=url,
-        scheme=parsed.scheme,
-        hostname=hostname,
-        port=port,
-        address=address,
-        request_target=request_target,
-        host_header=host_header,
-    )
-
-
-def _set_tcp_no_delay(sock: socket.socket) -> None:
-    try:
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    except OSError as exc:
-        if exc.errno != errno.ENOPROTOOPT:
-            raise
-
-
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, host: str, port: int, address: str) -> None:
-        super().__init__(host, port=port, timeout=URL_FETCH_TIMEOUT_SECONDS)
-        self._resolved_address = address
-
-    def connect(self) -> None:
-        self.sock = socket.create_connection(
-            (self._resolved_address, self.port),
-            self.timeout,
-        )
-        _set_tcp_no_delay(self.sock)
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, host: str, port: int, address: str) -> None:
-        self._ssl_context = ssl.create_default_context()
-        super().__init__(
-            host,
-            port=port,
-            timeout=URL_FETCH_TIMEOUT_SECONDS,
-            context=self._ssl_context,
-        )
-        self._resolved_address = address
-
-    def connect(self) -> None:
-        assert self.timeout is not None
-        deadline = time.monotonic() + self.timeout
-        sock = socket.create_connection(
-            (self._resolved_address, self.port),
-            self.timeout,
-        )
-        _set_tcp_no_delay(sock)
-        try:
-            sock.settimeout(_remaining_fetch_time(deadline))
-        except TimeoutError:
-            sock.close()
-            raise
-        self.sock = self._ssl_context.wrap_socket(
-            sock,
-            server_hostname=self.host,
-        )
-
-
-def _connection_for_url(url: _ResolvedImportURL) -> http.client.HTTPConnection:
-    connection_class = (
-        _PinnedHTTPSConnection if url.scheme == "https" else _PinnedHTTPConnection
-    )
-    return connection_class(url.hostname, url.port, url.address)
-
-
-def _remaining_fetch_time(deadline: float, expired: Event | None = None) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0 or (expired is not None and expired.is_set()):
-        raise TimeoutError("total fetch deadline exceeded")
-    return min(URL_FETCH_TIMEOUT_SECONDS, remaining)
-
-
-def _interrupt_fetch(sock: socket.socket, expired: Event) -> None:
-    # Also interrupt a peer dripping headers or chunk framing inside read1().
-    expired.set()
-    try:
-        # Bypass SSLSocket.shutdown: it clears _sslobj concurrently with reads.
-        socket.socket.shutdown(sock, socket.SHUT_RDWR)
-    except OSError:
-        pass
-
-
-def load_document_url(url: str) -> dict:
-    deadline = time.monotonic() + URL_FETCH_TOTAL_SECONDS
-    expired = Event()
-    current_url = url
-    for _redirect in range(MAX_URL_REDIRECTS + 1):
-        connection = None
-        timer = None
-        response = None
-        try:
-            _remaining_fetch_time(deadline, expired)
-            checked_url = _validate_import_url(current_url)
-            connection = _connection_for_url(checked_url)
-            connection.timeout = _remaining_fetch_time(deadline, expired)
-            connection.connect()
-            sock = connection.sock
-            if sock is not None:
-                sock.settimeout(_remaining_fetch_time(deadline, expired))
-                timer = Timer(
-                    deadline - time.monotonic(), _interrupt_fetch, (sock, expired)
-                )
-                timer.daemon = True
-                timer.start()
-            connection.request(
-                "GET",
-                checked_url.request_target,
-                headers={
-                    "Host": checked_url.host_header,
-                    "Accept": (
-                        "application/json, application/schema+json;q=0.9, */*;q=0.1"
-                    ),
-                    "User-Agent": "django-resume-json-import",
-                },
-            )
-            response = connection.getresponse()
-            _remaining_fetch_time(deadline, expired)
-            if response.status in {301, 302, 303, 307, 308}:
-                location = response.getheader("Location")
-                if not location:
-                    raise JsonResumeImportError(
-                        "Could not read JSON Resume URL: redirect without Location",
-                        field="source_url",
-                    )
-                try:
-                    # http.client decodes header bytes as Latin-1.
-                    location = location.encode("iso-8859-1").decode("utf-8")
-                except UnicodeError:
-                    pass  # The next hop encodes it as it is.
-                try:
-                    current_url = urljoin(checked_url.url, location)
-                except ValueError as exc:
-                    raise JsonResumeImportError(
-                        "Invalid JSON Resume URL authority", field="source_url"
-                    ) from exc
-                continue
-            if response.status >= 400:
-                raise JsonResumeImportError(
-                    f"Could not read JSON Resume URL: HTTP {response.status}",
-                    field="source_url",
-                )
-            content_length = response.headers.get("Content-Length")
-            if content_length is not None:
-                try:
-                    content_length_value = int(content_length)
-                except ValueError:
-                    content_length_value = 0
-                if content_length_value > MAX_INPUT_BYTES:
-                    raise JsonResumeImportError(
-                        f"Input exceeds maximum size of {MAX_INPUT_BYTES} bytes",
-                        field="source_url",
-                    )
-            data = bytearray()
-            while len(data) <= MAX_INPUT_BYTES:
-                timeout = _remaining_fetch_time(deadline, expired)
-                # getresponse() transfers close-style transports to the response.
-                # Its file owns that socket until EOF; only the connection-owned
-                # socket may still be configured here. The timer remains armed
-                # against the original transport while the response is reading.
-                live_sock = connection.sock
-                if live_sock is not None:
-                    live_sock.settimeout(timeout)
-                chunk = response.read1(min(64 * 1024, MAX_INPUT_BYTES + 1 - len(data)))
-                _remaining_fetch_time(deadline, expired)
-                if not chunk:
-                    break
-                data.extend(chunk)
-        except JsonResumeImportError:
-            raise
-        except (http.client.HTTPException, OSError) as exc:
-            message = (
-                "total fetch deadline exceeded"
-                if expired.is_set() or time.monotonic() >= deadline
-                else str(exc)
-            )
-            raise JsonResumeImportError(
-                f"Could not read JSON Resume URL: {message}", field="source_url"
-            ) from exc
-        finally:
-            if timer is not None:
-                timer.cancel()
-            if response is not None:
-                response.close()
-            if connection is not None:
-                connection.close()
-        if len(data) > MAX_INPUT_BYTES:
-            raise JsonResumeImportError(
-                f"Input exceeds maximum size of {MAX_INPUT_BYTES} bytes",
-                field="source_url",
-            )
-        try:
-            return load_document_bytes(bytes(data), source=checked_url.url)
-        except JsonResumeImportError as exc:
-            exc.field = "source_url"
-            raise
-    raise JsonResumeImportError(
-        f"Could not read JSON Resume URL: exceeded {MAX_URL_REDIRECTS} redirects",
-        field="source_url",
-    )
 
 
 def _validate_restored_plugin_data(plugin_data: object) -> list[str]:
@@ -664,8 +241,7 @@ def _collect_adapter_plugin_data(document: dict, registry) -> tuple[dict, Import
     report = ImportReport()
     adapters = []
     for plugin in registry.get_all_plugins():
-        get_adapters = getattr(plugin, "get_import_adapters", None)
-        adapter = get_adapters().get(FORMAT_ID) if callable(get_adapters) else None
+        adapter = find_adapter(plugin, "get_import_adapters", FORMAT_ID)
         if adapter is None:
             report.omitted_plugins[plugin.name] = f"no {FORMAT_ID} import adapter"
             continue
@@ -739,10 +315,6 @@ def _unclaimed_basics_notes(document: dict, adapters: list) -> list[str]:
         path.split("/")[2] for path in source_paths if path.startswith("/basics/")
     }
     return unimported_item_fields("basics", basics, claimed)
-
-
-def _report_restored_plugin_data(plugin_data: dict) -> ImportReport:
-    return ImportReport(restored_plugins=sorted(plugin_data))
 
 
 def _build_source_adapter_document(
@@ -844,8 +416,7 @@ def _adapter_source_roots(registry, plugin_names: set[str]) -> set[str]:
     for plugin in registry.get_all_plugins():
         if plugin.name not in plugin_names:
             continue
-        get_adapters = getattr(plugin, "get_import_adapters", None)
-        adapter = get_adapters().get(FORMAT_ID) if callable(get_adapters) else None
+        adapter = find_adapter(plugin, "get_import_adapters", FORMAT_ID)
         for path in getattr(adapter, "source_paths", None) or ():
             root = path.split("/")[1] if path.startswith("/") else path
             if root:
@@ -861,12 +432,12 @@ def _restored_section_roots(registry, plugin_names: set[str]) -> set[str]:
     """
     roots = _adapter_source_roots(registry, plugin_names)
     for plugin in registry.get_all_plugins():
-        get_adapters = getattr(plugin, "get_export_adapters", None)
-        if plugin.name in plugin_names and callable(get_adapters):
-            adapter = get_adapters().get(FORMAT_ID)
-            for path in getattr(adapter, "owned_paths", None) or ():
-                # Invalid declarations are reported when the adapters are resolved.
-                roots.add(path.removeprefix("/").split("/")[0])
+        if plugin.name not in plugin_names:
+            continue
+        adapter = find_adapter(plugin, "get_export_adapters", FORMAT_ID)
+        for path in getattr(adapter, "owned_paths", None) or ():
+            # Invalid declarations are reported when the adapters are resolved.
+            roots.add(path.removeprefix("/").split("/")[0])
     return roots
 
 
@@ -874,6 +445,89 @@ def _invalid_import(errors: list[str]) -> PreparedJsonResumeImport:
     return PreparedJsonResumeImport(
         plan=None, report=ImportReport(valid=False, validation_errors=errors)
     )
+
+
+@dataclass
+class _Envelope:
+    """The private ``meta.django_resume`` data this import may use."""
+
+    data: dict
+    notes: list[str]
+    # Its version is not supported, so portable mode reads nothing from it.
+    ignored: bool = False
+
+
+def _read_envelope(document: dict, *, restore: bool) -> _Envelope | str:
+    """Return the envelope or the reason why it makes the document invalid."""
+    envelope = get_pointer(document, "/meta/django_resume", None)
+    if envelope is None:
+        return _Envelope(data={}, notes=[])
+    if not isinstance(envelope, dict):
+        return "meta.django_resume must be an object"
+    if "version" in envelope:
+        version = envelope["version"]
+        if type(version) is int and version == DJANGO_RESUME_META_VERSION:
+            return _Envelope(data=envelope, notes=[])
+        message = "meta.django_resume.version must be the supported integer 1"
+        if restore:
+            return message
+        # Portable mode must not retain private data for a later exact export.
+        return _Envelope(
+            data={},
+            notes=[f"{message}; private envelope ignored in portable mode"],
+            ignored=True,
+        )
+    notes = []
+    if envelope and restore:
+        notes.append(
+            "accepted legacy meta.django_resume envelope without version as v1"
+        )
+    return _Envelope(data=envelope, notes=notes)
+
+
+def _plan_integration_data(
+    document: dict,
+    envelope: _Envelope,
+    *,
+    plugin_data: dict,
+    source_adapter_document: dict | None,
+    keep_source_document: bool,
+) -> tuple[dict, list[str]]:
+    """Return what later exports need from the source document, and report notes."""
+    state: dict[str, Any] = {"source_plugin_data": deepcopy(plugin_data)}
+    notes = []
+    if keep_source_document:
+        state["source_document"] = deepcopy(document)
+    if source_adapter_document is not None:
+        state["source_adapter_document"] = source_adapter_document
+        if keep_source_document:
+            notes.append(
+                "stored source JSON Resume document for exact re-export while mapped "
+                "projection and plugin data remain unchanged"
+            )
+    meta = document.get("meta")
+    meta_extensions = third_party_meta(meta)
+    if meta_extensions:
+        state["meta_extensions"] = meta_extensions
+        notes.append(
+            "stored third-party meta key(s) "
+            f"{', '.join(sorted(meta_extensions))} for re-export"
+        )
+    stale_meta_keys = sorted(
+        key
+        for key in SOURCE_DOCUMENT_META_KEYS
+        if isinstance(meta, dict) and key in meta
+    )
+    if stale_meta_keys:
+        notes.append(
+            f"meta {', '.join(stale_meta_keys)} describe the source document and "
+            "are re-exported only while the resume is unchanged"
+        )
+    preserved_extensions = envelope.data.get("preserved_extensions")
+    if isinstance(preserved_extensions, list):
+        state["preserved_extensions"] = deepcopy(preserved_extensions)
+        notes.append("stored meta.django_resume.preserved_extensions")
+    return {"json_resume": state}, notes
 
 
 def prepare_resume_import(
@@ -893,8 +547,8 @@ def prepare_resume_import(
     Raises ``JsonResumeImportError`` for unsupported nesting, recursion
     exhaustion, adapter conflicts and invalid slug/name metadata.
     """
-    document = _coerce_document(document)
-    _check_nesting_depth(document)
+    document = coerce_document(document)
+    check_nesting_depth(document)
     try:
         return _prepare_resume_import(
             document,
@@ -934,41 +588,16 @@ def _prepare_resume_import(
         prepared.report.notes.extend(normalization_notes)
         return prepared
 
-    django_resume_meta_value = get_pointer(document, "/meta/django_resume", None)
-    if django_resume_meta_value is None:
-        django_resume_meta = {}
-    elif isinstance(django_resume_meta_value, dict):
-        django_resume_meta = django_resume_meta_value
-    else:
-        return _invalid_import(["meta.django_resume must be an object"])
-    envelope_notes = []
-    ignored_envelope = False
-    if "version" in django_resume_meta:
-        version = django_resume_meta["version"]
-        if type(version) is not int or version != DJANGO_RESUME_META_VERSION:
-            message = "meta.django_resume.version must be the supported integer 1"
-            if restore_django_resume_data:
-                return _invalid_import([message])
-            envelope_notes.append(
-                f"{message}; private envelope ignored in portable mode"
-            )
-            ignored_envelope = True
-    elif django_resume_meta and restore_django_resume_data:
-        envelope_notes.append(
-            "accepted legacy meta.django_resume envelope without version as v1"
-        )
-    if ignored_envelope:
-        # Portable mode must not retain private data for a later exact export.
-        django_resume_meta = {}
-    restored_plugin_data = django_resume_meta.get("plugin_data")
+    envelope = _read_envelope(document, restore=restore_django_resume_data)
+    if isinstance(envelope, str):
+        return _invalid_import([envelope])
     portable_sections = sorted(set(document) - {"$schema", "meta"})
-    if restore_django_resume_data and "plugin_data" in django_resume_meta:
-        envelope_errors = _validate_restored_plugin_data(restored_plugin_data)
+    if restore_django_resume_data and "plugin_data" in envelope.data:
+        envelope_errors = _validate_restored_plugin_data(envelope.data["plugin_data"])
         if envelope_errors:
             return _invalid_import(envelope_errors)
-        restored_plugin_data = cast(dict, restored_plugin_data)
-        plugin_data = deepcopy(restored_plugin_data)
-        report = _report_restored_plugin_data(plugin_data)
+        plugin_data = deepcopy(envelope.data["plugin_data"])
+        report = ImportReport(restored_plugins=sorted(plugin_data))
         report.notes.append("restored plugin data from meta.django_resume.plugin_data")
         unmapped_sections = portable_sections
         source_roots = _restored_section_roots(registry, set(plugin_data))
@@ -988,28 +617,22 @@ def _prepare_resume_import(
         report.notes.append(
             f"section(s) {', '.join(unimported_sections)} not imported into any plugin"
         )
-    report.notes[:0] = normalization_notes + envelope_notes
+    report.notes[:0] = normalization_notes + envelope.notes
     if report.validation_errors:
         report.valid = False
         return PreparedJsonResumeImport(plan=None, report=report)
     resume_name = name or get_pointer(document, "/basics/name", "") or slug
     _validate_resume_metadata(slug=slug, name=resume_name)
-    json_resume_state: dict[str, Any] = {"source_plugin_data": deepcopy(plugin_data)}
-    if not ignored_envelope and (
-        restore_django_resume_data or "plugin_data" not in django_resume_meta
-    ):
-        json_resume_state["source_document"] = deepcopy(document)
-    elif ignored_envelope:
+    not_stored_because = None
+    if envelope.ignored:
+        not_stored_because = "the unsupported meta.django_resume envelope was ignored"
+    elif not restore_django_resume_data and "plugin_data" in envelope.data:
+        not_stored_because = "meta.django_resume.plugin_data was ignored"
+    if not_stored_because:
         report.notes.append(
             "did not store source JSON Resume document for exact re-export because "
-            "the unsupported meta.django_resume envelope was ignored"
+            f"{not_stored_because}"
         )
-    else:
-        report.notes.append(
-            "did not store source JSON Resume document for exact re-export because "
-            "meta.django_resume.plugin_data was ignored"
-        )
-    integration_data: dict[str, Any] = {"json_resume": json_resume_state}
     source_adapter_document, source_notes = _build_source_adapter_document(
         plugin_data=plugin_data,
         owner=owner,
@@ -1017,41 +640,14 @@ def _prepare_resume_import(
         name=resume_name,
         registry=registry,
     )
-    report.notes.extend(source_notes)
-    if source_adapter_document is not None:
-        integration_data["json_resume"]["source_adapter_document"] = (
-            source_adapter_document
-        )
-        if "source_document" in integration_data["json_resume"]:
-            report.notes.append(
-                "stored source JSON Resume document for exact re-export while mapped "
-                "projection and plugin data remain unchanged"
-            )
-    meta = document.get("meta")
-    meta_extensions = third_party_meta(meta)
-    if meta_extensions:
-        integration_data["json_resume"]["meta_extensions"] = meta_extensions
-        report.notes.append(
-            "stored third-party meta key(s) "
-            f"{', '.join(sorted(meta_extensions))} for re-export"
-        )
-    stale_meta_keys = sorted(
-        key
-        for key in SOURCE_DOCUMENT_META_KEYS
-        if isinstance(meta, dict) and key in meta
+    integration_data, integration_notes = _plan_integration_data(
+        document,
+        envelope,
+        plugin_data=plugin_data,
+        source_adapter_document=source_adapter_document,
+        keep_source_document=not_stored_because is None,
     )
-    if stale_meta_keys:
-        report.notes.append(
-            f"meta {', '.join(stale_meta_keys)} describe the source document and "
-            "are re-exported only while the resume is unchanged"
-        )
-    preserved_extensions = django_resume_meta.get("preserved_extensions")
-    if isinstance(preserved_extensions, list):
-        integration_data["json_resume"]["preserved_extensions"] = deepcopy(
-            preserved_extensions
-        )
-        report.notes.append("stored meta.django_resume.preserved_extensions")
-
+    report.notes.extend(source_notes + integration_notes)
     return PreparedJsonResumeImport(
         plan=JsonResumeImportPlan(
             slug=slug,

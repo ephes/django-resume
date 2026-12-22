@@ -17,6 +17,16 @@ class ResolvedAdapter:
     facts: dict
 
 
+def find_adapter(plugin, getter_name: str, format_id: str) -> Any:
+    """Return the plugin's adapter for ``format_id`` or None.
+
+    ``getter_name`` is ``get_export_adapters`` or ``get_import_adapters``.
+    Registered plugins may predate these methods.
+    """
+    get_adapters = getattr(plugin, getter_name, None)
+    return get_adapters().get(format_id) if callable(get_adapters) else None
+
+
 def collect_adapters(
     plugins: list, resume, format_id: str = "json_resume"
 ) -> tuple[list[ResolvedAdapter], dict[str, str]]:
@@ -27,8 +37,7 @@ def collect_adapters(
     resolved: list[ResolvedAdapter] = []
     omitted: dict[str, str] = {}
     for plugin in plugins:
-        get_adapters = getattr(plugin, "get_export_adapters", None)
-        adapter = get_adapters().get(format_id) if callable(get_adapters) else None
+        adapter = find_adapter(plugin, "get_export_adapters", format_id)
         if adapter is None:
             omitted[plugin.name] = f"no {format_id} adapter"
             continue

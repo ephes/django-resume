@@ -33,6 +33,22 @@ Plugin editors
    and ``*Inline`` keep only what differs: URLs, templates and the response.
    ``PositionedItemFormMixin`` holds the position rules of list items.
 
+JSON Resume documents
+---------------------
+
+``formats/json_resume/parsing.py``
+   Reads one untrusted JSON document within the size, depth and number limits.
+   It knows neither plugins nor resumes; the JSON fields of plugin forms use it
+   too.
+
+``formats/json_resume/url_fetch.py``
+   Fetches a document from a public URL: address checks for every redirect, the
+   pinned connection and the deadline for the whole request.
+
+``formats/json_resume/importer.py``
+   Turns a parsed document into planned plugin data and is the only writer of
+   imported resumes (:doc:`jsonresume`).
+
 Restructuring plan (December 2026)
 ----------------------------------
 
@@ -46,9 +62,9 @@ first.
    saving, deleting and upload cleanup up to four times. A security or data
    loss fix had to be made in every copy. Four item forms repeated the position
    rules.
-2. **Reading JSON Resume documents.** ``importer.py`` mixes bounded parsing,
-   the fetch of public URLs and the mapping to plugin data. The plugin forms
-   need only the parser, but have to import the importer, which imports the
+2. **Reading JSON Resume documents** (done). ``importer.py`` mixed bounded
+   parsing, the fetch of public URLs and the mapping to plugin data. The plugin
+   forms need only the parser, but had to import the importer, which imports the
    plugins: a cycle hidden in a function-level import.
 3. **JSON Resume themes.** ``themes.py`` mixes the catalog, the private cache
    directory, npm installs, a bounded process runner, the selection stored on a

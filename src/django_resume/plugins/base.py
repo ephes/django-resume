@@ -21,6 +21,11 @@ from django.template.loader import get_template
 from django.urls import reverse, path, URLPattern
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from ..formats.json_resume.parsing import (
+    MAX_INPUT_BYTES,
+    JsonResumeImportError,
+    load_document_bytes,
+)
 from ..markdown import (
     MAX_EDITOR_INPUT_CHARS,
     markdown_to_textarea_input,
@@ -188,13 +193,6 @@ def prepare_editor_text(form: forms.Form, name: str) -> str:
 
 class StrictObjectJSONField(forms.JSONField):
     def to_python(self, value: Any) -> Any:
-        # Import lazily: the importer also consults the plugin registry.
-        from ..formats.json_resume.importer import (
-            JsonResumeImportError,
-            MAX_INPUT_BYTES,
-            load_document_bytes,
-        )
-
         try:
             if not isinstance(value, str):
                 value = json.dumps(value, allow_nan=False)

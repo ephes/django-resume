@@ -13,7 +13,7 @@ from django.db import IntegrityError, connection, transaction
 from django.urls import reverse
 
 import django_resume.formats.json_resume as json_resume_pkg
-import django_resume.formats.json_resume.importer as json_resume_importer
+import django_resume.formats.json_resume.url_fetch as json_resume_url_fetch
 from django_resume.formats.json_resume.dates import is_valid_resume_date
 from django_resume.formats.json_resume.export import export_resume
 from django_resume.formats.json_resume.export import portable_document
@@ -2902,9 +2902,9 @@ def test_load_document_url_rejects_localhost():
 
 
 def test_import_url_address_check_rejects_ipv4_mapped_private_addresses():
-    assert not json_resume_importer._is_public_address("::ffff:127.0.0.1")
-    assert not json_resume_importer._is_public_address("::ffff:169.254.169.254")
-    assert json_resume_importer._is_public_address("::ffff:8.8.8.8")
+    assert not json_resume_url_fetch._is_public_address("::ffff:127.0.0.1")
+    assert not json_resume_url_fetch._is_public_address("::ffff:169.254.169.254")
+    assert json_resume_url_fetch._is_public_address("::ffff:8.8.8.8")
 
 
 def test_load_document_url_does_not_read_redirect_response_body(monkeypatch):
@@ -2948,7 +2948,7 @@ def test_load_document_url_does_not_read_redirect_response_body(monkeypatch):
             pass
 
     def validate(url):
-        return json_resume_importer._ResolvedImportURL(
+        return json_resume_url_fetch._ResolvedImportURL(
             url=url,
             scheme="https",
             hostname="example.com",
@@ -2971,9 +2971,9 @@ def test_load_document_url_does_not_read_redirect_response_body(monkeypatch):
             ),
         ]
     )
-    monkeypatch.setattr(json_resume_importer, "_validate_import_url", validate)
+    monkeypatch.setattr(json_resume_url_fetch, "_validate_import_url", validate)
     monkeypatch.setattr(
-        json_resume_importer,
+        json_resume_url_fetch,
         "_connection_for_url",
         lambda _url: next(connections),
     )
@@ -3000,7 +3000,7 @@ def test_load_document_url_wraps_malformed_http_response(monkeypatch):
             pass
 
     def validate(url):
-        return json_resume_importer._ResolvedImportURL(
+        return json_resume_url_fetch._ResolvedImportURL(
             url=url,
             scheme="https",
             hostname="example.com",
@@ -3010,9 +3010,9 @@ def test_load_document_url_wraps_malformed_http_response(monkeypatch):
             host_header="example.com",
         )
 
-    monkeypatch.setattr(json_resume_importer, "_validate_import_url", validate)
+    monkeypatch.setattr(json_resume_url_fetch, "_validate_import_url", validate)
     monkeypatch.setattr(
-        json_resume_importer,
+        json_resume_url_fetch,
         "_connection_for_url",
         lambda _url: BadConnection(),
     )

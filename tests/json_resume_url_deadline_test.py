@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from django_resume.formats.json_resume import importer
+from django_resume.formats.json_resume import url_fetch
 
 
 @pytest.mark.parametrize("redirect_seconds,chunk_seconds", [(0, 5), (10, 2)])
@@ -68,17 +68,17 @@ def test_dripping_body_shares_deadline_across_redirects(
         return conn
 
     monkeypatch.setattr(
-        importer,
+        url_fetch,
         "_validate_import_url",
         lambda url: SimpleNamespace(
             url=url, request_target="/resume", host_header="example.com"
         ),
     )
-    monkeypatch.setattr(importer, "_connection_for_url", connection)
+    monkeypatch.setattr(url_fetch, "_connection_for_url", connection)
     with pytest.raises(
-        importer.JsonResumeImportError, match="Could not read.*deadline"
+        url_fetch.JsonResumeImportError, match="Could not read.*deadline"
     ) as exc:
-        importer.load_document_url("https://example.com/resume")
+        url_fetch.load_document_url("https://example.com/resume")
     assert exc.value.field == "source_url"
     assert 15 <= clock[0] < 15 + chunk_seconds
     assert all(conn.closed for conn in connections)
@@ -119,20 +119,20 @@ def test_deadline_interrupts_blocked_response_headers(monkeypatch):
             self.closed = True
 
     connection = Connection()
-    monkeypatch.setattr(importer, "URL_FETCH_TOTAL_SECONDS", 0.15)
+    monkeypatch.setattr(url_fetch, "URL_FETCH_TOTAL_SECONDS", 0.15)
     monkeypatch.setattr(
-        importer,
+        url_fetch,
         "_validate_import_url",
         lambda url: SimpleNamespace(
             url=url, request_target="/resume", host_header="example.com"
         ),
     )
-    monkeypatch.setattr(importer, "_connection_for_url", lambda url: connection)
+    monkeypatch.setattr(url_fetch, "_connection_for_url", lambda url: connection)
     try:
         with pytest.raises(
-            importer.JsonResumeImportError, match="Could not read.*deadline"
+            url_fetch.JsonResumeImportError, match="Could not read.*deadline"
         ):
-            importer.load_document_url("https://example.com/resume")
+            url_fetch.load_document_url("https://example.com/resume")
         assert connection.closed
     finally:
         stopped.set()
@@ -150,7 +150,7 @@ def test_deadline_shutdown_preserves_ssl_object():
     expired = Event()
     original_ssl = wrapped._sslobj
     try:
-        importer._interrupt_fetch(wrapped, expired)
+        url_fetch._interrupt_fetch(wrapped, expired)
         assert expired.is_set()
         assert wrapped._sslobj is original_ssl
     finally:
@@ -179,8 +179,8 @@ def test_https_handshake_uses_remaining_connect_budget(monkeypatch):
         clock[0] += 8
         return sock
 
-    monkeypatch.setattr(importer.socket, "create_connection", connect)
-    connection = importer._PinnedHTTPSConnection("example.com", 443, "8.8.8.8")
+    monkeypatch.setattr(url_fetch.socket, "create_connection", connect)
+    connection = url_fetch._PinnedHTTPSConnection("example.com", 443, "8.8.8.8")
     connection._ssl_context = SimpleNamespace(wrap_socket=lambda *args, **kwargs: sock)
     connection.connect()
     assert timeouts == [2]
@@ -196,7 +196,7 @@ def test_streamed_url_body_stops_at_size_limit(monkeypatch):
 
         def read1(self, amount):
             read_sizes.append(amount)
-            assert 0 < amount <= importer.MAX_INPUT_BYTES + 1 - received[0]
+            assert 0 < amount <= url_fetch.MAX_INPUT_BYTES + 1 - received[0]
             chunk = b"x" * amount
             received[0] += len(chunk)
             return chunk
@@ -222,17 +222,17 @@ def test_streamed_url_body_stops_at_size_limit(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        importer,
+        url_fetch,
         "_validate_import_url",
         lambda url: SimpleNamespace(
             url=url, request_target="/resume", host_header="example.com"
         ),
     )
-    monkeypatch.setattr(importer, "_connection_for_url", lambda url: Connection())
-    with pytest.raises(importer.JsonResumeImportError, match="maximum size") as exc:
-        importer.load_document_url("https://example.com/resume")
+    monkeypatch.setattr(url_fetch, "_connection_for_url", lambda url: Connection())
+    with pytest.raises(url_fetch.JsonResumeImportError, match="maximum size") as exc:
+        url_fetch.load_document_url("https://example.com/resume")
     assert exc.value.field == "source_url"
-    assert received[0] == importer.MAX_INPUT_BYTES + 1
+    assert received[0] == url_fetch.MAX_INPUT_BYTES + 1
     assert max(read_sizes) <= 64 * 1024
 
 
@@ -258,15 +258,15 @@ def test_close_response_preserves_complete_body(monkeypatch, protocol, headers):
         connection, "connect", lambda: setattr(connection, "sock", reader)
     )
     monkeypatch.setattr(
-        importer,
+        url_fetch,
         "_validate_import_url",
         lambda url: SimpleNamespace(
             url=url, request_target="/resume", host_header="example.com"
         ),
     )
-    monkeypatch.setattr(importer, "_connection_for_url", lambda url: connection)
+    monkeypatch.setattr(url_fetch, "_connection_for_url", lambda url: connection)
     try:
-        assert importer.load_document_url("https://example.com/resume") == {
+        assert url_fetch.load_document_url("https://example.com/resume") == {
             "basics": {"name": "Jane"}
         }
         assert reader.fileno() == -1
@@ -301,15 +301,15 @@ def test_body_oserror_is_not_treated_as_eof(monkeypatch):
         close=lambda: None,
     )
     monkeypatch.setattr(
-        importer,
+        url_fetch,
         "_validate_import_url",
         lambda url: SimpleNamespace(
             url=url, request_target="/resume", host_header="example.com"
         ),
     )
-    monkeypatch.setattr(importer, "_connection_for_url", lambda url: connection)
-    with pytest.raises(importer.JsonResumeImportError, match="body transport failed"):
-        importer.load_document_url("https://example.com/resume")
+    monkeypatch.setattr(url_fetch, "_connection_for_url", lambda url: connection)
+    with pytest.raises(url_fetch.JsonResumeImportError, match="body transport failed"):
+        url_fetch.load_document_url("https://example.com/resume")
 
 
 class RecordedServer:
@@ -319,10 +319,10 @@ class RecordedServer:
         self.responses = list(responses)
         self.hosts = []
         self.requests = []
-        monkeypatch.setattr(importer.socket, "getaddrinfo", self.resolve)
-        monkeypatch.setattr(importer.socket, "create_connection", self.connect)
+        monkeypatch.setattr(url_fetch.socket, "getaddrinfo", self.resolve)
+        monkeypatch.setattr(url_fetch.socket, "create_connection", self.connect)
         # The in-memory sockets are not TCP sockets.
-        monkeypatch.setattr(importer, "_set_tcp_no_delay", lambda sock: None)
+        monkeypatch.setattr(url_fetch, "_set_tcp_no_delay", lambda sock: None)
         self.writers = []
 
     def resolve(self, host, port, **kwargs):
@@ -349,7 +349,7 @@ JSON_RESPONSE = (
 def test_url_with_non_ascii_characters_is_encoded(monkeypatch):
     server = RecordedServer(monkeypatch, JSON_RESPONSE)
     try:
-        document = importer.load_document_url(
+        document = url_fetch.load_document_url(
             "http://b\u00fccher.example/l\u00e4ufe/a%20b%C3%BC.json;v=1?q=\u00fc&x=1%26"
         )
     finally:
@@ -373,7 +373,7 @@ def test_redirect_to_non_ascii_path_is_followed(monkeypatch, location):
     redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
     server = RecordedServer(monkeypatch, redirect, JSON_RESPONSE)
     try:
-        document = importer.load_document_url("http://example.com/resume.json")
+        document = url_fetch.load_document_url("http://example.com/resume.json")
     finally:
         server.close()
 
@@ -391,8 +391,8 @@ def test_redirect_to_non_ascii_path_is_followed(monkeypatch, location):
     ids=["long-label", "empty-label", "surrogate"],
 )
 def test_url_that_cannot_be_encoded_is_a_form_error(url):
-    with pytest.raises(importer.JsonResumeImportError) as exc:
-        importer.load_document_url(url)
+    with pytest.raises(url_fetch.JsonResumeImportError) as exc:
+        url_fetch.load_document_url(url)
     assert exc.value.field == "source_url"
 
 
@@ -401,7 +401,7 @@ def test_redirect_to_international_host_is_followed(monkeypatch):
     redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
     server = RecordedServer(monkeypatch, redirect, JSON_RESPONSE)
     try:
-        importer.load_document_url("http://example.com/resume.json")
+        url_fetch.load_document_url("http://example.com/resume.json")
     finally:
         server.close()
 
@@ -414,8 +414,8 @@ def test_redirect_with_invalid_authority_is_a_form_error(monkeypatch):
     redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
     server = RecordedServer(monkeypatch, redirect)
     try:
-        with pytest.raises(importer.JsonResumeImportError, match="authority") as exc:
-            importer.load_document_url("http://example.com/resume.json")
+        with pytest.raises(url_fetch.JsonResumeImportError, match="authority") as exc:
+            url_fetch.load_document_url("http://example.com/resume.json")
     finally:
         server.close()
     assert exc.value.field == "source_url"

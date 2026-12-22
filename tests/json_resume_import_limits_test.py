@@ -16,7 +16,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 
-from django_resume.formats.json_resume import importer
+from django_resume.formats.json_resume import importer, parsing
 from django_resume.formats.json_resume.export import export_resume
 from django_resume.models import Resume
 
@@ -43,7 +43,7 @@ def test_depth_check_extra_memory_is_independent_of_extension_width():
         tracemalloc.reset_peak()
         baseline = tracemalloc.get_traced_memory()[0]
         try:
-            importer._check_nesting_depth(document)
+            parsing.check_nesting_depth(document)
             return tracemalloc.get_traced_memory()[1] - baseline
         finally:
             if not was_tracing:
@@ -64,7 +64,7 @@ def test_prepare_normalizes_recursion_exhaustion():
 
 
 def test_decoder_normalizes_recursion_exhaustion():
-    with patch.object(importer.json, "loads", side_effect=RecursionError):
+    with patch.object(parsing.json, "loads", side_effect=RecursionError):
         with pytest.raises(importer.JsonResumeImportError, match="nesting"):
             importer.load_document_bytes(b"{}")
 

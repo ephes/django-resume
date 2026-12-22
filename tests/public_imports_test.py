@@ -22,7 +22,7 @@ PUBLIC_NAMES = {
     "django_resume.formats.json_resume.importer": """
         BUILTIN_LIST_PLUGINS FORMAT_ID JsonResumeImport JsonResumeImportError
         JsonResumeImportPlan MAX_INPUT_BYTES MAX_INTEGER_DIGITS
-        MAX_URL_REDIRECTS PreparedJsonResumeImport URL_FETCH_TIMEOUT_SECONDS
+        MAX_NESTING_DEPTH MAX_URL_REDIRECTS PreparedJsonResumeImport URL_FETCH_TIMEOUT_SECONDS
         URL_FETCH_TOTAL_SECONDS create_prepared_import get_owner
         import_resume_document import_resume_file load_document
         load_document_bytes load_document_url prepare_resume_import

@@ -8,7 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 
-from django_resume.formats.json_resume import importer
+from django_resume.formats.json_resume import importer, parsing, url_fetch
 from django_resume.formats.json_resume.import_preview import (
     ImportPreviewClaims,
     input_digest,
@@ -26,7 +26,7 @@ INTEGER_ERROR = "JSON integer exceeds supported limits"
 
 def synthetic_url(monkeypatch, data):
     monkeypatch.setattr(
-        importer.socket,
+        url_fetch.socket,
         "getaddrinfo",
         Mock(return_value=[(2, 1, 6, "", ("8.8.8.8", 443))]),
     )
@@ -35,7 +35,7 @@ def synthetic_url(monkeypatch, data):
     response.read1.side_effect = stream.read
     connection = Mock(sock=None)
     connection.getresponse.return_value = response
-    monkeypatch.setattr(importer, "_connection_for_url", Mock(return_value=connection))
+    monkeypatch.setattr(url_fetch, "_connection_for_url", Mock(return_value=connection))
 
 
 def test_large_integer_file_bytes_and_url_have_bounded_errors(tmp_path, monkeypatch):
@@ -114,8 +114,8 @@ def test_large_integer_cli_writes_nothing(tmp_path, django_user_model):
 def test_invalid_authority_is_rejected_before_network(url, monkeypatch):
     resolve = Mock(side_effect=AssertionError("DNS must not run"))
     connect = Mock(side_effect=AssertionError("HTTP must not run"))
-    monkeypatch.setattr(importer.socket, "getaddrinfo", resolve)
-    monkeypatch.setattr(importer, "_connection_for_url", connect)
+    monkeypatch.setattr(url_fetch.socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(url_fetch, "_connection_for_url", connect)
     with pytest.raises(importer.JsonResumeImportError) as error:
         importer.load_document_url(url)
     assert str(error.value) == "Invalid JSON Resume URL authority"
@@ -126,8 +126,8 @@ def test_invalid_authority_is_rejected_before_network(url, monkeypatch):
 
 def test_valid_public_ipv6_is_still_pinned(monkeypatch):
     resolve = Mock(return_value=[(10, 1, 6, "", ("2606:4700:4700::1111", 8443, 0, 0))])
-    monkeypatch.setattr(importer.socket, "getaddrinfo", resolve)
-    result = importer._validate_import_url(
+    monkeypatch.setattr(url_fetch.socket, "getaddrinfo", resolve)
+    result = url_fetch._validate_import_url(
         "https://[2606:4700:4700::1111]:8443/resume.json"
     )
     assert result.address == result.hostname == "2606:4700:4700::1111"
@@ -139,6 +139,6 @@ def test_stricter_integer_conversion_limit_is_normalized(monkeypatch):
     def limited_int(token):
         raise ValueError("synthetic runtime integer limit")
 
-    monkeypatch.setattr(importer, "int", limited_int, raising=False)
+    monkeypatch.setattr(parsing, "int", limited_int, raising=False)
     with pytest.raises(importer.JsonResumeImportError, match=INTEGER_ERROR):
         importer.load_document_bytes(b'{"extension":123}')
