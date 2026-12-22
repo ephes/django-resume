@@ -129,10 +129,48 @@ class LockedResumeMutationMixin:
         return resume
 
     @contextmanager
-    def locked_resume(self, request: HttpRequest, resume_id: int) -> Iterator[Resume]:
+    def locked_resume(
+        self,
+        request: HttpRequest,
+        resume_id: int,
+        *,
+        on_commit: Callable[[], object] | None = None,
+    ) -> Iterator[Resume]:
+        """Lock the resume; ``on_commit`` runs before every callback of the host."""
         using = router.db_for_write(Resume, resume_id=resume_id)
         with transaction.atomic(using=using):
+            if on_commit is not None:
+                transaction.on_commit(on_commit, using=using)
             yield self.get_locked_resume_or_error(request, resume_id, using=using)
+
+    @contextmanager
+    def locked_form_save(
+        self, request: HttpRequest, resume_id: int
+    ) -> Iterator[tuple[Resume, list[forms.Form]]]:
+        """Lock the resume and delete new uploads of the listed forms on failure.
+
+        Add a form to the list before validating it, because that stores its
+        files. This covers a failing commit, but not an error raised after it,
+        for example by a host's ``on_commit`` callback: by then the stored
+        resume refers to the files.
+        """
+        submitted: list[forms.Form] = []
+        committed = False
+
+        def mark_committed() -> None:
+            nonlocal committed
+            committed = True
+
+        try:
+            with self.locked_resume(
+                request, resume_id, on_commit=mark_committed
+            ) as resume:
+                yield resume, submitted
+        except Exception:
+            for form in submitted:
+                if isinstance(form, ImageFormMixin) and not committed:
+                    form.cleanup_new_image_uploads()
+            raise
 
     @staticmethod
     def save_plugin_data(resume: Resume) -> None:
@@ -201,19 +239,3 @@ class AdminEditorMixin(LockedResumeMutationMixin):
             "has_delete_permission": False,
             "has_editable_inline_admin_formsets": False,
         }
-
-
-@contextmanager
-def discard_uploads_on_error() -> Iterator[list[forms.Form]]:
-    """Collect submitted forms and delete their new files if the save fails.
-
-    Enter this outside ``locked_resume``, so it also covers a failing commit.
-    """
-    submitted: list[forms.Form] = []
-    try:
-        yield submitted
-    except Exception:
-        for form in submitted:
-            if isinstance(form, ImageFormMixin):
-                form.cleanup_new_image_uploads()
-        raise

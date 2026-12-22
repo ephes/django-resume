@@ -9,6 +9,11 @@ Fixes
 ^^^^^
 * Create and update CV tokens in the Django admin with Django 6.0 and newer
   again. Saving a token failed with a server error there and stored nothing.
+* Delete new uploads of a list item form with image fields when saving the item
+  fails, as for all other plugin forms. No built-in item form has image fields.
+* Keep new uploads of all plugin forms when the save is committed and only a
+  later ``on_commit`` callback of the host project fails. They were deleted
+  although the stored resume refers to them.
 * Keep the order of ``/work`` in JSON Resume imports and exports: the first
   entry of the document is the first entry on the page, and exports list the
   entries as the page shows them. Resumes imported by earlier versions are not

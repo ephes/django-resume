@@ -37,7 +37,6 @@ from .editing import (
     AdminEditorMixin,
     InlineEditorMixin,
     LockedResumeMutationMixin,
-    discard_uploads_on_error,
     edit_revision_claims as edit_revision_claims,
     item_delete_is_current,
     set_edit_revision,
@@ -295,32 +294,31 @@ class SimpleAdmin(AdminEditorMixin, SimpleEditorMixin):
         Handle post requests to update the plugin data and returns either the main template or
         the form with errors.
         """
-        with discard_uploads_on_error() as saving:
-            with self.locked_resume(request, resume_id) as resume:
-                # Validate against the locked, stored data: fields like an image
-                # upload fall back to their initial value when nothing is posted,
-                # so without it a save would drop the stored image.
-                form = self.build_form(
+        with self.locked_form_save(request, resume_id) as (resume, saving):
+            # Validate against the locked, stored data: fields like an image
+            # upload fall back to their initial value when nothing is posted,
+            # so without it a save would drop the stored image.
+            form = self.build_form(
+                resume,
+                dict(self.data.get_data(resume)),
+                self.get_change_post_url(resume.pk),
+                submitted=request,
+            )
+            saving.append(form)
+            if valid_edit_form(form):
+                plugin_data = form.cleaned_data
+                if self.form_class == SimpleJsonForm:
+                    plugin_data = plugin_data["plugin_data"]
+                resume = self.data.update(resume, plugin_data)
+                self.save_plugin_data(resume)
+                set_edit_revision(
+                    form,
                     resume,
-                    dict(self.data.get_data(resume)),
-                    self.get_change_post_url(resume.pk),
-                    submitted=request,
+                    self.plugin_name,
+                    "simple",
+                    self.data.get_data(resume),
+                    refresh=True,
                 )
-                saving.append(form)
-                if valid_edit_form(form):
-                    plugin_data = form.cleaned_data
-                    if self.form_class == SimpleJsonForm:
-                        plugin_data = plugin_data["plugin_data"]
-                    resume = self.data.update(resume, plugin_data)
-                    self.save_plugin_data(resume)
-                    set_edit_revision(
-                        form,
-                        resume,
-                        self.plugin_name,
-                        "simple",
-                        self.data.get_data(resume),
-                        refresh=True,
-                    )
         return render(request, self.change_form, {"form": form})
 
     def get_urls(self, admin_view: Callable) -> URLPatterns:
@@ -524,39 +522,34 @@ class SimpleInline(InlineEditorMixin, SimpleEditorMixin):
         Handle post requests to update the plugin data and returns either the main template or
         the form with errors.
         """
-        with discard_uploads_on_error() as saving:
-            with self.locked_resume(request, resume_id) as resume:
-                form = self.build_form(
-                    resume,
-                    self.data.get_data(resume),
-                    self.get_post_url(resume.pk),
-                    submitted=request,
-                )
-                saving.append(form)
-                context: dict[str, Any] = {"form": form}
-                if not valid_edit_form(form):
-                    # render the form again with errors
-                    templates = resolve_fragment_templates(
-                        self.templates, resume, "form"
-                    )
-                    return templates.render(
-                        request, SimpleTemplateName("form"), context
-                    )
-                # update the plugin data and render the main template
-                resume = self.data.update(resume, form.cleaned_data)
-                self.save_plugin_data(resume)
-                templates = resolve_fragment_templates(self.templates, resume, "main")
-                context[self.plugin_name] = self.get_context(
-                    # passing the theme is really important!
-                    request,
-                    self.data.get_data(resume),
-                    resume.pk,
-                    context=context,
-                    theme=templates.theme,
-                )
-                context["show_edit_button"] = True
-                context[self.plugin_name]["edit_url"] = self.get_edit_url(resume.pk)
-                return templates.render(request, SimpleTemplateName("main"), context)
+        with self.locked_form_save(request, resume_id) as (resume, saving):
+            form = self.build_form(
+                resume,
+                self.data.get_data(resume),
+                self.get_post_url(resume.pk),
+                submitted=request,
+            )
+            saving.append(form)
+            context: dict[str, Any] = {"form": form}
+            if not valid_edit_form(form):
+                # render the form again with errors
+                templates = resolve_fragment_templates(self.templates, resume, "form")
+                return templates.render(request, SimpleTemplateName("form"), context)
+            # update the plugin data and render the main template
+            resume = self.data.update(resume, form.cleaned_data)
+            self.save_plugin_data(resume)
+            templates = resolve_fragment_templates(self.templates, resume, "main")
+            context[self.plugin_name] = self.get_context(
+                # passing the theme is really important!
+                request,
+                self.data.get_data(resume),
+                resume.pk,
+                context=context,
+                theme=templates.theme,
+            )
+            context["show_edit_button"] = True
+            context[self.plugin_name]["edit_url"] = self.get_edit_url(resume.pk)
+            return templates.render(request, SimpleTemplateName("main"), context)
 
     def get_urls(self) -> URLPatterns:
         """
@@ -1074,10 +1067,11 @@ class ListAdmin(AdminEditorMixin, ListEditorMixin):
 
     def post_item_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to create or update a single item."""
-        with self.locked_resume(request, resume_id) as resume:
+        with self.locked_form_save(request, resume_id) as (resume, saving):
             form = self.bind_item_form(
                 request, resume, self.get_change_item_post_url(resume.pk)
             )
+            saving.append(form)
             if valid_edit_form(form):
                 item = self.save_item(resume, form)
                 set_edit_revision(
@@ -1095,27 +1089,26 @@ class ListAdmin(AdminEditorMixin, ListEditorMixin):
 
     def post_flat_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to update flat data."""
-        with discard_uploads_on_error() as saving:
-            with self.locked_resume(request, resume_id) as resume:
-                form = self.build_flat_form(
+        with self.locked_form_save(request, resume_id) as (resume, saving):
+            form = self.build_flat_form(
+                resume,
+                self.data.get_data(resume),
+                self.get_change_flat_post_url(resume.pk),
+                submitted=request,
+            )
+            saving.append(form)
+            if valid_edit_form(form):
+                resume = self.data.update_flat(resume, form.cleaned_data)
+                self.save_plugin_data(resume)
+                set_edit_revision(
+                    form,
                     resume,
-                    self.data.get_data(resume),
-                    self.get_change_flat_post_url(resume.pk),
-                    submitted=request,
+                    self.plugin_name,
+                    "flat",
+                    self.data.get_data(resume).get("flat", {}),
+                    refresh=True,
                 )
-                saving.append(form)
-                if valid_edit_form(form):
-                    resume = self.data.update_flat(resume, form.cleaned_data)
-                    self.save_plugin_data(resume)
-                    set_edit_revision(
-                        form,
-                        resume,
-                        self.plugin_name,
-                        "flat",
-                        self.data.get_data(resume).get("flat", {}),
-                        refresh=True,
-                    )
-                return render(request, self.admin_flat_form_template, {"form": form})
+            return render(request, self.admin_flat_form_template, {"form": form})
 
     # urlpatterns
 
@@ -1241,26 +1234,23 @@ class ListInline(InlineEditorMixin, ListEditorMixin):
 
     def post_edit_flat_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to update flat data."""
-        with discard_uploads_on_error() as saving:
-            with self.locked_resume(request, resume_id) as resume:
-                post_url = self.get_edit_flat_post_url(resume.pk)
-                form = self.build_flat_form(
-                    resume, self.data.get_data(resume), post_url, submitted=request
-                )
-                saving.append(form)
-                context: dict[str, Any] = {}
-                if not valid_edit_form(form):
-                    context["form"] = form
-                    context["edit_flat_post_url"] = post_url
-                    return render(
-                        request, self.template_path(resume, "flat_form"), context
-                    )
-                resume = self.data.update_flat(resume, form.cleaned_data)
-                self.save_plugin_data(resume)
-                context["edit_flat_url"] = self.get_edit_flat_url(resume.pk)
-                context = form.set_context(self.data.get_data(resume)["flat"], context)
-                context["show_edit_button"] = True
-                return render(request, self.template_path(resume, "flat"), context)
+        with self.locked_form_save(request, resume_id) as (resume, saving):
+            post_url = self.get_edit_flat_post_url(resume.pk)
+            form = self.build_flat_form(
+                resume, self.data.get_data(resume), post_url, submitted=request
+            )
+            saving.append(form)
+            context: dict[str, Any] = {}
+            if not valid_edit_form(form):
+                context["form"] = form
+                context["edit_flat_post_url"] = post_url
+                return render(request, self.template_path(resume, "flat_form"), context)
+            resume = self.data.update_flat(resume, form.cleaned_data)
+            self.save_plugin_data(resume)
+            context["edit_flat_url"] = self.get_edit_flat_url(resume.pk)
+            context = form.set_context(self.data.get_data(resume)["flat"], context)
+            context["show_edit_button"] = True
+            return render(request, self.template_path(resume, "flat"), context)
 
     def get_item_view(
         self, request: HttpRequest, resume_id: int, item_id=None
@@ -1287,10 +1277,11 @@ class ListInline(InlineEditorMixin, ListEditorMixin):
 
     def post_item_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to create or update a single item."""
-        with self.locked_resume(request, resume_id) as resume:
+        with self.locked_form_save(request, resume_id) as (resume, saving):
             form = self.bind_item_form(
                 request, resume, self.get_post_item_url(resume.pk)
             )
+            saving.append(form)
             context = {"form": form, "plugin_name": self.plugin_name}
             if not valid_edit_form(form):
                 return render(request, self.template_path(resume, "item_form"), context)

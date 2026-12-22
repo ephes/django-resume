@@ -1,4 +1,4 @@
-from tests.editor_helpers import post_current_editor
+from tests.editor_helpers import post_current_editor, revision_data
 import re
 import struct
 import zlib
@@ -6,6 +6,8 @@ import zlib
 import pytest
 from django import forms
 from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
+from django.db import transaction
+from django.http import HttpResponse
 
 from django_resume.images import (
     IMAGE_UPLOAD_ACCEPT,
@@ -13,6 +15,8 @@ from django_resume.images import (
     ImageFormMixin,
     detect_image_format,
 )
+from django_resume.plugins import base
+from django_resume.plugins.base import ListItemFormMixin, ListPlugin
 
 from .conftest import png_bytes, raster_bytes
 
@@ -308,12 +312,109 @@ def test_failed_resume_save_preserves_old_images(
     assert default_storage.open(old_path).read() == old_bytes
 
 
+class LogoItemForm(ImageFormMixin, ListItemFormMixin, forms.Form):
+    name = forms.CharField()
+    logo = forms.FileField(required=False)
+    clear_logo = forms.BooleanField(required=False)
+    image_fields = [("logo", "clear_logo")]
+
+    @staticmethod
+    def set_context(item, context):
+        return context
+
+
+class LogoListPlugin(ListPlugin):
+    name = "logo_list"
+
+    @staticmethod
+    def get_form_classes():
+        return {"item": LogoItemForm, "flat": forms.Form}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+def test_failed_item_save_removes_its_new_upload(
+    resume, rf, in_memory_storage, monkeypatch, surface
+):
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    editor = getattr(LogoListPlugin(), surface)
+    monkeypatch.setattr(
+        editor,
+        "get_change_item_post_url" if surface == "admin" else "get_post_item_url",
+        lambda resume_id: "/synthetic/",
+    )
+    stored_during_save = []
+
+    def fail_save(resume):
+        stored_during_save.extend(stored_uploads())
+        raise OSError("database unavailable")
+
+    monkeypatch.setattr(editor, "save_plugin_data", fail_save)
+    data = {
+        "id": "",
+        "name": "Synthetic",
+        "logo": SimpleUploadedFile("logo.png", png_bytes(2, 2)),
+    }
+    request = rf.post("/", revision_data(editor, resume, data, "item:"))
+    request.user = resume.owner
+    with pytest.raises(OSError, match="database unavailable"):
+        editor.post_item_view(request, resume.pk)
+    assert len(stored_during_save) == 1
+    assert stored_uploads() == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+@pytest.mark.parametrize("registered_in", ["check_permissions", "save_plugin_data"])
+def test_failing_commit_callback_keeps_the_committed_upload(
+    resume, rf, in_memory_storage, monkeypatch, surface, registered_in
+):
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    editor = getattr(LogoListPlugin(), surface)
+    monkeypatch.setattr(
+        editor,
+        "get_change_item_post_url" if surface == "admin" else "get_post_item_url",
+        lambda resume_id: "/synthetic/",
+    )
+    for name in ("get_delete_item_url", "get_edit_item_url"):
+        monkeypatch.setattr(
+            editor, name, lambda *args, **kwargs: "/synthetic/", raising=False
+        )
+    monkeypatch.setattr(base, "render", lambda *args, **kwargs: HttpResponse())
+    monkeypatch.setattr(editor, "template_path", lambda *args: "", raising=False)
+    host_method = getattr(editor, registered_in)
+
+    def fail_after_commit():
+        raise RuntimeError("callback failed")
+
+    def register_callback(*args):
+        transaction.on_commit(fail_after_commit)
+        return host_method(*args)
+
+    monkeypatch.setattr(editor, registered_in, register_callback)
+    data = {
+        "id": "",
+        "name": "Synthetic",
+        "logo": SimpleUploadedFile("logo.png", png_bytes(2, 2)),
+    }
+    request = rf.post("/", revision_data(editor, resume, data, "item:"))
+    request.user = resume.owner
+    with pytest.raises(RuntimeError, match="callback failed"):
+        editor.post_item_view(request, resume.pk)
+    resume.refresh_from_db()
+    (item,) = resume.plugin_data["logo_list"]["items"]
+    assert stored_uploads() == [item["logo"].removeprefix("uploads/")]
+
+
 @pytest.mark.django_db
 def test_admin_render_failure_keeps_committed_upload(
     client, resume, in_memory_storage, monkeypatch
 ):
     from django_resume.plugins import plugin_registry
-    from django_resume.plugins import base
 
     resume.owner.is_staff = True
     resume.owner.is_superuser = True
