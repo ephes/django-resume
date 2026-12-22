@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
     TypeVar,
 )
+from urllib.parse import unquote
 from uuid import uuid4
 
 from django import forms
@@ -18,7 +19,8 @@ from django.http import HttpResponse, HttpRequest
 from django.shortcuts import render
 from django.template import TemplateDoesNotExist
 from django.template.loader import get_template
-from django.urls import reverse, path, URLPattern
+from django.urls import reverse, path, register_converter, URLPattern
+from django.urls.converters import StringConverter
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from ..formats.json_resume.parsing import (
@@ -53,6 +55,22 @@ from .editing import (
 # skips the CSRF check for safe methods). htmx sends DELETE; POST is accepted for
 # plain forms. Both methods go through the CSRF middleware.
 require_delete_methods = require_http_methods(["POST", "DELETE"])
+
+
+class ItemIdConverter(StringConverter):
+    """
+    Match any stored list item ID. A slash would end the path segment, so it is
+    escaped here in addition to the quoting by ``reverse``.
+    """
+
+    def to_python(self, value: str) -> str:
+        return unquote(value)
+
+    def to_url(self, value: str) -> str:
+        return str(value).replace("%", "%25").replace("/", "%2F")
+
+
+register_converter(ItemIdConverter, "django_resume_item_id")
 
 if TYPE_CHECKING:
     from ..interchange.protocols import ExportAdapter, ImportAdapter
@@ -1137,7 +1155,7 @@ class ListAdmin(AdminEditorMixin, ListEditorMixin):
                 name=f"{plugin_name}-admin-item-add",
             ),
             path(
-                f"<int:resume_id>/plugin/{plugin_name}/delete/<str:item_id>/",
+                f"<int:resume_id>/plugin/{plugin_name}/delete/<django_resume_item_id:item_id>/",
                 admin_view(require_delete_methods(self.delete_item_view)),
                 name=f"{plugin_name}-admin-item-delete",
             ),
@@ -1316,7 +1334,7 @@ class ListInline(InlineEditorMixin, ListEditorMixin):
             ),
             # item
             path(
-                f"<int:resume_id>/plugin/{plugin_name}/edit/item/<str:item_id>",
+                f"<int:resume_id>/plugin/{plugin_name}/edit/item/<django_resume_item_id:item_id>",
                 require_GET(self.get_item_view),
                 name=f"{plugin_name}-edit-item",
             ),
@@ -1331,7 +1349,7 @@ class ListInline(InlineEditorMixin, ListEditorMixin):
                 name=f"{plugin_name}-item-post",
             ),
             path(
-                f"<int:resume_id>/plugin/{plugin_name}/delete/<str:item_id>/",
+                f"<int:resume_id>/plugin/{plugin_name}/delete/<django_resume_item_id:item_id>/",
                 require_delete_methods(self.delete_item_view),
                 name=f"{plugin_name}-delete-item",
             ),

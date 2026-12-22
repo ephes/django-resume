@@ -21,6 +21,7 @@ INVALID_ITEMS = [
     [{"id": ""}],
     [{"id": " "}],
     [{"id": 7}],
+    [{"id": "2024/acme"}],
     [{"id": "same"}, {"id": "same"}],
     [{"id": "a", "position": 0}, {"id": "b", "position": "1"}],
     [{"id": "a", "position": None}],

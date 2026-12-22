@@ -18,7 +18,7 @@
         hx-delete="{{ form.delete_url }}"
         href="{{ form.delete_url }}"
         hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-        hx-target="#form-for-{{ form.item_id }}"
+        hx-target="closest form"
         hx-swap="delete"
         hx-confirm="Delete this item?"
       {% else %}

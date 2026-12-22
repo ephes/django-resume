@@ -49,6 +49,10 @@ Fixes
 * Save changes to list items whose imported ID starts or ends with spaces in
   the item itself. The change went into a second item instead, or overwrote the
   one with the trimmed ID, and a replaced CV token stayed valid.
+* Refuse JSON Resume imports whose list items have an ID with a slash (``/``) and
+  name the item in the import report. The editing view and the admin page of such
+  a resume failed with a server error. Items that are already stored with such an
+  ID can be opened, edited and deleted in the admin again.
 * Delete new uploads of a list item form with image fields when saving the item
   fails, as for all other plugin forms. No built-in item form has image fields.
 * Delete new uploads of a custom plugin form whose own ``clean()`` refuses it after

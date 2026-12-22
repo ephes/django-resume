@@ -153,3 +153,28 @@ def test_add_freelance_timeline_item(
 
     # the title should be "The Freelance Timeline"
     assert page.text_content("div.sub-line") == "Software Developer"
+
+
+def test_delete_stored_item_with_slash_in_id(
+    logged_in_page: Page, test_user, base_url: str
+):
+    from django_resume.models import Resume
+
+    # Given a stored item whose ID is no valid CSS selector
+    page = logged_in_page
+    resume = Resume.objects.create(
+        name="Synthetic",
+        slug="synthetic",
+        owner=test_user,
+        plugin_data={"cover": {"items": [{"id": "2024/acme", "title": "Synthetic"}]}},
+    )
+    page.goto(base_url + reverse("admin:cover-admin-change", args=[resume.pk]))
+
+    # When I click on its "Delete" link and confirm
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.locator("a.deletelink").click()
+
+    # Then the form is removed and the item is deleted
+    expect(page.locator("a.deletelink")).to_have_count(0)
+    resume.refresh_from_db()
+    assert resume.plugin_data["cover"]["items"] == []

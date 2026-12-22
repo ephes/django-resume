@@ -47,6 +47,15 @@ def test_create_resume_via_list_page(logged_in_page: Page, resume_list_url: str)
     assert cv_link.is_visible(), "CV link not found"
 
 
+def wait_for_htmx(page: Page) -> None:
+    """
+    Wait until htmx has set up the content it swapped in. That happens about 20 ms
+    after the content is visible; clicks before that do nothing or submit natively.
+    """
+    pending = ".htmx-request, .htmx-swapping, .htmx-settling, .htmx-added"
+    expect(page.locator(pending)).to_have_count(0)
+
+
 def create_resume(page: Page, name: str, slug: str) -> None:
     """Create a resume with the given name and slug."""
     page.fill('input[name="name"]', name)
@@ -80,6 +89,7 @@ def test_create_resume_cover_letter_inline(
     # And I click on the flat form "Edit" button
     edit_button = page.locator(".edit-icon-h1")
     edit_button.click()
+    wait_for_htmx(page)
 
     # And I fill out the inline form
     page.locator('[contenteditable="true"][data-field="title"]').fill("New Cover Title")
@@ -92,6 +102,7 @@ def test_create_resume_cover_letter_inline(
         "New profile photo description"
     )
     page.locator("#submit-cover").click()
+    wait_for_htmx(page)
 
     # Then I should see the new cover letter title, avatar, and avatar alt text
     expect(page.locator("h1:has-text('New Cover Title')")).to_be_visible()
@@ -99,6 +110,7 @@ def test_create_resume_cover_letter_inline(
 
     # When I click on the "Add Item" button
     page.locator(".edit-icon-small[hx-target='#cover-items'] use[href='#add']").click()
+    wait_for_htmx(page)
 
     # And I fill out the inline form
     page.locator('[contenteditable="true"][data-field="title"]').fill(
@@ -110,6 +122,7 @@ def test_create_resume_cover_letter_inline(
 
     # And I click on the "Ok" button
     page.locator('[id^="cover-submit-item-"]').click()
+    wait_for_htmx(page)
 
     # Then I should see the new cover item
     expect(page.locator("#cover-items")).to_contain_text("New Cover Item Title")
@@ -133,10 +146,12 @@ def test_create_resume_cv_inline(
 
     # And I click on the timeline "Edit" button
     page.locator("#freelance_timeline .edit-icon-small").first.click()
+    wait_for_htmx(page)
 
     # And I fill out the inline form and submit it
     page.locator('input.editable-h2[name="title"]').fill("New Timeline Title")
     page.locator('button[type="submit"]').click()
+    wait_for_htmx(page)
 
     # Then I should see the new timeline title
     new_item = page.locator("h2:has-text('New Timeline Title')")
@@ -144,15 +159,17 @@ def test_create_resume_cv_inline(
 
     # When I click on the "Add Item" button
     page.locator("#add-freelance_timeline-icon").click()
+    wait_for_htmx(page)
 
     # And I fill out the inline form and submit it
     page.locator('[contenteditable="true"][data-field="company_name"]').fill(
         "New Company Name"
     )
     page.locator('button[type="submit"]').click()
+    wait_for_htmx(page)
 
     # Then I should see the new timeline item
-    assert page.locator("h3:has-text('New Company Name')").is_visible()
+    expect(page.locator("h3:has-text('New Company Name')")).to_be_visible()
 
 
 def stored_cover_item_text() -> str:
@@ -173,6 +190,7 @@ def test_cover_item_text_entities_survive_unchanged_inline_saves(
     page.click("a.underlined[href='/resume/john-doe/']")
     page.locator("#edit-mode").click()
     page.locator(".edit-icon-small[hx-target='#cover-items'] use[href='#add']").click()
+    wait_for_htmx(page)
     page.locator('[contenteditable="true"][data-field="title"]').fill("Entities")
     text_field = page.locator(
         '[contenteditable="true"][data-field="text"][data-type="html"]'
@@ -180,6 +198,7 @@ def test_cover_item_text_entities_survive_unchanged_inline_saves(
     text_field.fill(typed)
     assert "&amp;" in text_field.inner_html()
     page.locator('[id^="cover-submit-item-"]').click()
+    wait_for_htmx(page)
 
     # Then the stored text is exactly what was typed and it is shown literally
     item = page.locator('#cover-items [id^="cover-item-"]')
@@ -189,11 +208,13 @@ def test_cover_item_text_entities_survive_unchanged_inline_saves(
     # When the item is opened for editing and saved again without changes
     for _ in range(2):
         item.locator(".edit-icon-small").first.click()
+        wait_for_htmx(page)
         text_field = page.locator(
             '[contenteditable="true"][data-field="text"][data-type="html"]'
         )
         expect(text_field).to_have_text(typed)
         page.locator('[id^="cover-submit-item-"]').click()
+        wait_for_htmx(page)
         expect(item).to_contain_text("R&D <3")
 
         # Then the stored text does not change and no markup was injected

@@ -147,6 +147,8 @@ def _validate_restored_plugin_data(plugin_data: object) -> list[str]:
                 item_id = item.get("id")
                 if not isinstance(item_id, str) or not item_id.strip():
                     errors.append(f"{field}.id must be a nonempty string")
+                elif "/" in item_id:
+                    errors.append(f"{field}.id must not contain a slash")
                 elif item_id in seen:
                     errors.append(f"{field}.id duplicates {item_id!r}")
                 else:
