@@ -495,3 +495,38 @@ def test_inline_token_fragments_work_next_to_each_other(client, resume):
         "closest div",
         "closest div",
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+def test_rotating_an_imported_token_replaces_the_old_one(client, resume, surface):
+    """Imports keep surrounding spaces of an item ID, so saving must too."""
+    resume.owner.is_staff = True
+    resume.owner.save()
+    items = [
+        {"id": " client.1", "token": "leaked", "receiver": "Synthetic"},
+        {"id": "client.1", "token": "sibling", "receiver": "Sibling"},
+    ]
+    resume.plugin_data = {"token": {"items": items}}
+    resume.save()
+    client.force_login(resume.owner)
+    editor = getattr(TokenPlugin(), surface)
+    post_url = (
+        editor.get_change_item_post_url(resume.pk)
+        if surface == "admin"
+        else editor.get_post_item_url(resume.pk)
+    )
+
+    response = post_current_editor(
+        client,
+        post_url,
+        {"id": " client.1", "token": "rotated", "receiver": "Synthetic"},
+    )
+
+    assert response.status_code == 200
+    resume.refresh_from_db()
+    stored = resume.plugin_data["token"]["items"]
+    assert [(item["id"], item["token"]) for item in stored] == [
+        (" client.1", "rotated"),
+        ("client.1", "sibling"),
+    ]

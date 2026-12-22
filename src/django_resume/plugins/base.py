@@ -708,7 +708,8 @@ class SimplePlugin(PluginMethodsMixin):
 
 
 class ListItemFormMixin(forms.Form):
-    id = forms.CharField(widget=forms.HiddenInput(), required=False)
+    # Imported IDs may start or end with spaces and must still match their item.
+    id = forms.CharField(widget=forms.HiddenInput(), required=False, strip=False)
 
     def __init__(self, *args, **kwargs):
         self.resume = kwargs.pop("resume")

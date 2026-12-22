@@ -14,6 +14,9 @@ Fixes
   plain fragments instead of a server error. Bundled pages do not link to them.
 * Show the generated CV link in token forms even if an imported token item brings
   its own ``cv_link`` value.
+* Save changes to list items whose imported ID starts or ends with spaces in
+  the item itself. The change went into a second item instead, or overwrote the
+  one with the trimmed ID, and a replaced CV token stayed valid.
 * Delete new uploads of a list item form with image fields when saving the item
   fails, as for all other plugin forms. No built-in item form has image fields.
 * Keep new uploads of all plugin forms when the save is committed and only a
