@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from typing import Any
 from urllib.parse import urlencode
 
@@ -38,6 +39,7 @@ from .formats.json_resume.themes import (
     JsonResumeThemeError,
     ThemeCatalogEntry,
     ThemeOwnershipChanged,
+    ThemeSearchResult,
     UnknownThemeCatalogKey,
     catalog_theme,
     catalog_theme_install_allowed,
@@ -380,6 +382,31 @@ def export_json_resume(request: HttpRequest, slug: str) -> HttpResponse:
     return response
 
 
+def _theme_selector_response(
+    request: HttpRequest,
+    resume: Resume,
+    *,
+    query: str = "",
+    results: Sequence[ThemeSearchResult] = (),
+    error: str = "",
+    status: int = 200,
+) -> HttpResponse:
+    context = {
+        "resume": resume,
+        "catalog": theme_catalog(),
+        "query": query,
+        "results": results,
+        "selected_theme": selected_theme_name(resume),
+        "selected_catalog_key": selected_catalog_theme_key(resume),
+        "allow_dynamic_install": dynamic_theme_install_allowed(),
+        "allow_catalog_install": catalog_theme_install_allowed(),
+        "error": error,
+        "is_editable": True,
+    }
+    template = "django_resume/json_resume/theme_selector.html"
+    return render(request, template, context, status=status)
+
+
 @never_cache
 @login_required
 @require_http_methods(["GET"])
@@ -391,27 +418,13 @@ def json_resume_theme_selector(request: HttpRequest, slug: str) -> HttpResponse:
     query = request.GET.get("q", "")
     results = []
     error = ""
-    allow_dynamic_install = dynamic_theme_install_allowed()
-    if allow_dynamic_install:
+    if dynamic_theme_install_allowed():
         try:
             results = search_themes(query)
         except JsonResumeThemeError as exc:
             error = str(exc)
-    return render(
-        request,
-        "django_resume/json_resume/theme_selector.html",
-        {
-            "resume": resume,
-            "catalog": theme_catalog(),
-            "query": query,
-            "results": results,
-            "selected_theme": selected_theme_name(resume),
-            "selected_catalog_key": selected_catalog_theme_key(resume),
-            "allow_dynamic_install": allow_dynamic_install,
-            "allow_catalog_install": catalog_theme_install_allowed(),
-            "error": error,
-            "is_editable": True,
-        },
+    return _theme_selector_response(
+        request, resume, query=query, results=results, error=error
     )
 
 
@@ -438,22 +451,8 @@ def install_json_resume_theme(request: HttpRequest, slug: str) -> HttpResponse:
             results = search_themes(query)
         except JsonResumeThemeError:
             pass
-        return render(
-            request,
-            "django_resume/json_resume/theme_selector.html",
-            {
-                "resume": resume,
-                "catalog": theme_catalog(),
-                "query": query,
-                "results": results,
-                "selected_theme": selected_theme_name(resume),
-                "selected_catalog_key": selected_catalog_theme_key(resume),
-                "allow_dynamic_install": True,
-                "allow_catalog_install": catalog_theme_install_allowed(),
-                "error": str(exc),
-                "is_editable": True,
-            },
-            status=400,
+        return _theme_selector_response(
+            request, resume, query=query, results=results, error=str(exc), status=400
         )
     url = reverse("django_resume:json-resume-themes", kwargs={"slug": resume.slug})
     if query:
@@ -505,13 +504,7 @@ def preview_json_resume_catalog_theme(
             content_type="text/plain; charset=utf-8",
             status=422,
         )
-    if (
-        not Resume.objects.using(resume._state.db)
-        .filter(pk=resume.pk, owner_id=request.user.pk)
-        .exists()
-    ):
-        return HttpResponse(status=404)
-    return _theme_html_response(rendered.html)
+    return _theme_html_response(request, resume, rendered.html)
 
 
 @never_cache
@@ -534,23 +527,7 @@ def use_json_resume_catalog_theme(
         raise Http404 from exc
     except JsonResumeThemeError as exc:
         status = 403 if isinstance(exc, CatalogThemeNotInstalled) else 400
-        return render(
-            request,
-            "django_resume/json_resume/theme_selector.html",
-            {
-                "resume": resume,
-                "catalog": theme_catalog(),
-                "query": "",
-                "results": [],
-                "selected_theme": selected_theme_name(resume),
-                "selected_catalog_key": selected_catalog_theme_key(resume),
-                "allow_dynamic_install": dynamic_theme_install_allowed(),
-                "allow_catalog_install": catalog_theme_install_allowed(),
-                "error": str(exc),
-                "is_editable": True,
-            },
-            status=status,
-        )
+        return _theme_selector_response(request, resume, error=str(exc), status=status)
     return redirect("django_resume:json-resume-themes", slug=resume.slug)
 
 
@@ -570,16 +547,19 @@ def render_json_resume_theme(request: HttpRequest, slug: str) -> HttpResponse:
             content_type="text/plain; charset=utf-8",
             status=422,
         )
+    return _theme_html_response(request, resume, rendered.html)
+
+
+def _theme_html_response(
+    request: HttpRequest, resume: Resume, html: str
+) -> HttpResponse:
+    """Return rendered HTML, unless the resume changed hands while it rendered."""
     if (
         not Resume.objects.using(resume._state.db)
         .filter(pk=resume.pk, owner_id=request.user.pk)
         .exists()
     ):
         return HttpResponse(status=404)
-    return _theme_html_response(rendered.html)
-
-
-def _theme_html_response(html: str) -> HttpResponse:
     response = HttpResponse(html, content_type="text/html; charset=utf-8")
     response["Cache-Control"] = "private, no-store"
     response["Content-Security-Policy"] = _theme_content_security_policy()

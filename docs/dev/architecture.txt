@@ -96,7 +96,9 @@ first.
    cache directory, npm installs, a bounded process runner, the selection stored
    on a resume and rendering. Code that must not follow links or leave processes
    behind was spread between them.
-4. **Theme selector views.** Three views build the same selector context.
+4. **Theme selector views** (done). Three views built the same selector page, and
+   two repeated the check that the resume still has the same owner after
+   rendering.
 
 Left alone on purpose: ``interchange/`` and the export are already small and
 separate; the plugin publication commands are guarded by detailed recovery
