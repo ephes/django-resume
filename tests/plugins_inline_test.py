@@ -6,12 +6,19 @@ import pytest
 from django_resume.plugins import SimplePlugin, plugin_registry
 
 
+@pytest.fixture(autouse=True)
+def simple_plugin_registration():
+    """Unregister again, or later admin pages link to a plugin without admin URLs."""
+    plugin_registry.register(SimplePlugin)
+    yield
+    plugin_registry.unregister(SimplePlugin)
+
+
 @pytest.mark.django_db
 def test_get_edit_view(client, resume):
     # Given a resume in the database and a simple plugin in the registry
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
     client.force_login(resume.owner)
 
     # When we get the edit form
@@ -31,7 +38,6 @@ def test_post_view_not_authenticated(client, resume):
     # Given a resume in the database and a simple plugin in the registry
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
 
     # When we post the form without being authenticated
     plugin = plugin_registry.get_plugin(SimplePlugin.name)
@@ -49,7 +55,6 @@ def test_post_view_not_authorized(client, resume, django_user_model):
     # Given a resume in the database and a simple plugin in the registry
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
     unauthorized_user = django_user_model.objects.create_user(
         username="unauthorized", password="password"
     )
@@ -70,7 +75,6 @@ def test_post_view_resume_not_found(client, resume):
     # Given a resume in the database and a simple plugin in the registry
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
     client.force_login(resume.owner)
 
     # When we post the form without being authenticated
@@ -89,7 +93,6 @@ def test_post_view(client, resume):
     # and the client is logged in
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
     client.force_login(resume.owner)
 
     # When we post the form
@@ -116,7 +119,6 @@ def test_post_view_invalid_data(client, resume):
     # Given a resume in the database and a simple plugin in the registry
     resume.owner.save()
     resume.save()
-    plugin_registry.register(SimplePlugin)
     client.force_login(resume.owner)
 
     # When we post the form with invalid data

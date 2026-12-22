@@ -77,6 +77,8 @@ Internal
 * The theme catalog, the theme cache, its file access and the process runner have
   their own modules next to ``formats/json_resume/themes.py``. The public names
   stay importable from there.
+* The inline editor tests unregister their plugin again. Depending on the order
+  of the test files, nine admin tests failed because of it.
 
 0.5.0 - 2026-12-01
 ------------------
