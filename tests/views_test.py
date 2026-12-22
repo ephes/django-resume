@@ -618,12 +618,18 @@ def test_resume_cv_about_renders_sanitized_markdown(client, resume):
         r.context["about"]["text_markdown"]
         == "**Bold** [profile](javascript:alert(1)) <script>alert(1)</script>"
     )
-    assert r.context["about"]["text_plain"] == "Bold profile"
+    assert r.context["about"]["text_plain"] == (
+        "Bold profile <script>alert(1)</script>"
+    )
     assert "<strong>Bold</strong>" in r.context["about"]["text_html"]
-    assert "alert(1)" not in r.context["about"]["text_html"]
+    escaped = "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert escaped in r.context["about"]["text_html"]
+    assert "<script" not in r.context["about"]["text_html"]
     assert "javascript:" not in r.context["about"]["text_html"]
     content = r.content.decode("utf-8")
     assert "<strong>Bold</strong>" in content
+    assert f'<meta name="description" content="Bold profile {escaped}">' in content
+    assert "<script>alert(1)" not in content
     assert 'href="javascript:' not in content
     assert ">profile</a>" in content
 
@@ -761,12 +767,15 @@ def test_cv_permission_denied_message_renders_sanitized_markdown(client, resume)
     # Then the rendered error message should use sanitized markdown
     assert r.status_code == 403
     assert "<strong>Thanks</strong>" in r.context["permission_denied"]["text"]
-    assert "alert(1)" not in r.context["permission_denied"]["text"]
+    escaped = "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert escaped in r.context["permission_denied"]["text"]
+    assert "<script" not in r.context["permission_denied"]["text"]
     assert "javascript:" not in r.context["permission_denied"]["text"]
     assert "email me" in r.context["permission_denied"]["text"]
     content = r.content.decode("utf-8")
     assert "<strong>Thanks</strong>" in content
-    assert "alert(1)" not in content
+    assert escaped in content
+    assert "<script>alert(1)" not in content
     assert "javascript:" not in content
     assert "email me" in content
 

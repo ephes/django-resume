@@ -7,6 +7,18 @@ Unreleased
 
 Fixes
 ^^^^^
+* Show text in angle brackets, such as ``List<String>`` or an unsupported tag, as
+  text in rendered Markdown instead of dropping it. This includes HTML comments
+  and the content of ``<script>`` and ``<style>``, always escaped; no further
+  HTML is allowed. Stored text is not changed, so tags that were hidden so far,
+  such as ``<b>``, become visible.
+* Edit the badges of timeline entries in the ``headwind`` theme. The field was
+  missing, so every new entry kept "Some Badge".
+* Hide placeholders from visitors of the ``headwind`` theme: the initial badges
+  of timeline entries and projects, the initial data of identity, about and
+  skills sections that were never saved, and timeline, education, skills and
+  projects sections without entries. Stored data is not changed, and owners
+  still see all of it while editing.
 * Leave CV access tokens out of JSON Resume exports and imports. An imported copy
   took over the tokens of the original, so an old link opened the copy as well.
   Whether the CV needs a token is still carried over; create new links for the

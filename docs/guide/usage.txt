@@ -144,8 +144,14 @@ The supported formatting is intentionally limited to:
 - bulleted lists (lines starting with ``-``, ``*`` or ``•``)
 - line breaks
 
-Rendered HTML is sanitized before it is marked safe, so raw HTML is not preserved
-and dangerous link protocols are removed. Plain-text output keeps headings and
+Anything else in angle brackets is text and is shown as typed, for example
+``List<String>``, ``<https://example.com>``, HTML comments and unsupported tags
+such as ``<b>`` or ``<script>``. Raw tags count as markup only if they are
+complete, on one line and named ``a``, ``br``, ``em``, ``h1`` to ``h6``, ``li``,
+``strong`` or ``ul``, and if every attribute has a value. Custom handlers receive the escaped text (``&lt;``).
+
+Rendered HTML is sanitized before it is marked safe: unsupported attributes and
+dangerous link protocols are removed. Plain-text output keeps headings and
 list items on separate lines and retains up to one consecutive blank line.
 HTML and plain-text rendering treat LF, CRLF, and standalone CR as line
 breaks. The editor keeps the original stored line endings on an unchanged save.

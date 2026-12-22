@@ -364,6 +364,8 @@ Simple plugins are much easier to create because they:
 - Data is accessed directly via plugin name: ``{{ motto.title }}``
 - Edit URL is available as ``{{ motto.edit_url }}``
 - Show edit button via ``{{ show_edit_button }}``
+- ``{{ motto.uses_initial_data }}`` is true until something is saved, while the
+  section shows the initial values of the form
 
 Next Steps
 ==========

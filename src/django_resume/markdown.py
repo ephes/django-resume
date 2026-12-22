@@ -24,6 +24,13 @@ ALLOWED_TAGS = {
     "strong",
     "ul",
 }
+# Raw tags the output keeps: complete, on one line, every attribute with a value.
+# The HTML parser would drop text such as <A/B>, <Li Wei> or an unfinished tag.
+ALLOWED_TAG = (
+    rf"/?(?:{'|'.join(sorted(ALLOWED_TAGS))})"
+    r"""(?:[ \t]+[\w:-]+[ \t]*=[ \t]*(?:"[^"<\n]*"|'[^'<\n]*'|[^\s"'<>=`]+))*[ \t]*/?>"""
+)
+LITERAL_ANGLE_BRACKET_RE = re.compile(rf"<(?!{ALLOWED_TAG})", re.IGNORECASE)
 LIST_ITEM_RE = re.compile(r"^\s*[-*•]\s+(.*)$")
 # Marks list items before inline formatting runs, so an asterisk list marker is
 # never mistaken for the start of an italic span.
@@ -268,6 +275,9 @@ def markdown_to_html(text: str, handlers: dict[str, Callable] | None = None) -> 
         return f"[{label}]({marker})"
 
     text = _replace_links(text, protect_destination)
+
+    # Everything else in angle brackets is text. The sanitizer would remove it.
+    text = LITERAL_ANGLE_BRACKET_RE.sub("&lt;", text)
 
     def restore_destinations(content: str) -> str:
         # Custom formatting callbacks keep their source-text arguments. Protect

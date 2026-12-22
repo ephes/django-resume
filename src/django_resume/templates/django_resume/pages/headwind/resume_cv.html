@@ -1,11 +1,11 @@
 {% extends "./base.html" %}
 {% load static %}
 
-{% block title %}{{ identity.name }} - CV{% endblock title %}
+{% block title %}{% if not identity.uses_initial_data %}{{ identity.name }} - {% endif %}CV{% endblock title %}
 
 {% block meta %}
   {{ block.super }}
-  <meta name="author" content="{{ identity.name }}">
+  {% if not identity.uses_initial_data %}<meta name="author" content="{{ identity.name }}">{% endif %}
   <meta name="description" content="{{ about.text_plain }}">
 {% endblock meta %}
 
@@ -18,35 +18,39 @@
     <div class="max-w-5xl mx-auto px-6 py-8 print:px-0 print:py-4">
       
       <!-- Header with Identity -->
-      {% include identity.templates.main %}
+      {% if show_edit_button or not identity.uses_initial_data %}
+        {% include identity.templates.main %}
+      {% endif %}
       
       <!-- About Section -->
-      <div class="mt-8">
-        {% include about.templates.main %}
-      </div>
+      {% if show_edit_button or not about.uses_initial_data %}
+        <div class="mt-8">
+          {% include about.templates.main %}
+        </div>
+      {% endif %}
       
       <!-- Plugin Sections -->
       <div class="mt-8 space-y-8">
         <!-- Built-in plugins -->
-        {% if freelance_timeline %}
+        {% if freelance_timeline and show_edit_button or freelance_timeline.ordered_entries %}
           <div>
             {% include freelance_timeline.templates.main with timeline=freelance_timeline page_break_before=False %}
           </div>
         {% endif %}
         
-        {% if employed_timeline %}
+        {% if employed_timeline and show_edit_button or employed_timeline.ordered_entries %}
           <div>
             {% include employed_timeline.templates.main with timeline=employed_timeline page_break_before=True %}
           </div>
         {% endif %}
         
-        {% if education %}
+        {% if education and show_edit_button or education.ordered_entries %}
           <div>
             {% include education.templates.main %}
           </div>
         {% endif %}
         
-        {% if skills %}
+        {% if skills and show_edit_button or skills.badges and not skills.uses_initial_data %}
           <div>
             {% include skills.templates.main %}
           </div>
@@ -58,7 +62,7 @@
           </div>
         {% endif %}
         
-        {% if projects %}
+        {% if projects and show_edit_button or projects.ordered_entries %}
           <div>
             {% include projects.templates.main with projects=projects %}
           </div>
@@ -73,7 +77,7 @@
       
       <!-- Print Footer -->
       <div class="hidden print:block mt-8 pt-4 border-t border-slate-200 text-center text-xs text-slate-500">
-        Generated on {% now "F j, Y" %} • {{ identity.name }}
+        Generated on {% now "F j, Y" %}{% if not identity.uses_initial_data %} • {{ identity.name }}{% endif %}
       </div>
     </div>
   </div>

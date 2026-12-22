@@ -225,6 +225,7 @@ def test_cv_render_converts_and_sanitizes_display_descriptions_only(
     cv_resume, rf, theme, edit
 ):
     unsafe_markdown = "**synthetic-bold** <img src=x onerror=synthetic_xss_marker()>"
+    escaped = "&lt;img src=x onerror=synthetic_xss_marker()&gt;"
     cv_resume.plugin_data["theme"] = {"name": theme}
     cv_resume.plugin_data["projects"]["items"][0]["description"] = unsafe_markdown
     cv_resume.plugin_data["employed_timeline"]["items"][0]["description"] = (
@@ -246,7 +247,8 @@ def test_cv_render_converts_and_sanitizes_display_descriptions_only(
                 if item["id"] == item_id
             )
             assert "<strong>synthetic-bold</strong>" in entry["description"]
-            assert "synthetic_xss_marker" not in entry["description"]
+            assert escaped in entry["description"]
+            assert "<img src=x" not in entry["description"]
         response = page.serve(
             request, cv_resume, build_base_context(request, cv_resume)
         )
@@ -255,5 +257,6 @@ def test_cv_render_converts_and_sanitizes_display_descriptions_only(
         # Some themes omit one of the two sections; each rendered one is converted.
         assert "<strong>synthetic-bold</strong>" in content
         assert "**synthetic-bold**" not in content
-        assert "synthetic_xss_marker" not in content
+        assert escaped in content
+        assert "<img src=x" not in content
         assert cv_resume.plugin_data == before

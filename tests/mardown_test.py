@@ -39,15 +39,85 @@ def test_markdown_heading():
     assert "<h2>Foobar</h2>" in html
 
 
-def test_markdown_strips_script_tags():
+def test_markdown_shows_script_tags_as_text():
     # Given markdown with an embedded script tag
     markdown = "Hello<script>alert(1)</script>World"
 
     # When the markdown is converted to HTML
     html = markdown_to_html(markdown)
 
-    # Then the script tag and its contents should be removed
-    assert html == "HelloWorld"
+    # Then it is escaped text, not markup
+    assert html == "Hello&lt;script&gt;alert(1)&lt;/script&gt;World"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Use List<String> and Map<String, List<Integer>> here",
+        "Mail <someone@example.com> or see <https://example.com>",
+        "a <b and c> d, 1 < 2 > 0, <3, <>, </>, <unfinished",
+        "<b>bold</b> <img src=x onerror=alert(1)> <svg/onload=alert(1)>",
+        "<!-- note --> <!doctype html> <?php echo 1 ?> <![CDATA[x]]>",
+        "<style>x</style> <textarea>y <title>z <plaintext>rest",
+        "<strongly> <a:b> <a-b> <ul1> </x>",
+        # Allowed names that are not a complete tag
+        "Set<A/B>, <Li Wei>, <em dash>, <a/href=x>, <a, b>, <br/x>",
+        "<a href='x",
+        '<strong title="open> rest',
+        "<em",
+        "</em",
+    ],
+)
+def test_markdown_shows_text_in_angle_brackets(source):
+    import html
+
+    rendered = markdown_to_html(source)
+    assert rendered == html.escape(source, quote=False)
+    assert markdown_to_plain_text(source) == source
+
+
+def test_markdown_shows_angle_brackets_inside_formatting():
+    source = "# Set<T>\n- **List<String>** [Map<K>](https://example.com/?q=<x>)"
+    assert markdown_to_html(source, handlers={"link": underlined_link_handler}) == (
+        "<h1>Set&lt;T&gt;</h1><ul><li><strong>List&lt;String&gt;</strong> "
+        '<a href="https://example.com/?q=<x>" class="underlined" '
+        'rel="noopener noreferrer">Map&lt;K&gt;</a></li></ul>'
+    )
+
+
+def test_markdown_keeps_supported_raw_tags_and_entities():
+    source = (
+        '<STRONG class="x">a</STRONG><br/><em>b</em> &lt;c&gt; &amp; '
+        '<a href="https://example.com" onclick="alert(1)">d</a> '
+        "<a href='javascript:alert(1)'>e</a>"
+    )
+    assert markdown_to_html(source) == (
+        "<strong>a</strong><br><em>b</em> &lt;c&gt; &amp; "
+        '<a href="https://example.com" rel="noopener noreferrer">d</a> '
+        '<a rel="noopener noreferrer">e</a>'
+    )
+
+
+def test_markdown_angle_bracket_work_is_bounded():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from django_resume.markdown import markdown_to_html; "
+                "[markdown_to_html(part * (200000 // len(part))) for part in "
+                "('<', '<a ', '<a \"', '<a x=\"y\" ')]; "
+                "[markdown_to_html('<a ' + part * (200000 // len(part))) for part in "
+                "('x', ' ', 'x=y ', 'x=', '\"', '\"y\" ', chr(39))]"
+            ),
+        ],
+        timeout=20,
+        check=True,
+        capture_output=True,
+    )
 
 
 def test_markdown_link():

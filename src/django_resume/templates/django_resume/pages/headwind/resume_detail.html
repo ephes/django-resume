@@ -1,11 +1,11 @@
 {% extends "./base.html" %}
 {% load static %}
 
-{% block title %}Resume of {{ identity.name }}{% endblock title %}
+{% block title %}Resume{% if not identity.uses_initial_data %} of {{ identity.name }}{% endif %}{% endblock title %}
 
 {% block meta %}
   {{ block.super }}
-  <meta name="author" content="{{ identity.name }}">
+  {% if not identity.uses_initial_data %}<meta name="author" content="{{ identity.name }}">{% endif %}
   <meta name="description" content="{{ about.text_plain }}">
 {% endblock meta %}
 

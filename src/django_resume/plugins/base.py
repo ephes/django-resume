@@ -679,7 +679,8 @@ class SimplePlugin(PluginMethodsMixin):
         theme: str = "plain",
     ) -> ContextDict:
         """This method returns the context of the plugin for inline editing."""
-        if plugin_data == {}:
+        uses_initial_data = plugin_data == {}
+        if uses_initial_data:
             # no data yet, use initial data from inline form
             form = self.get_inline_form_class()()
             initial_values = {
@@ -689,6 +690,8 @@ class SimplePlugin(PluginMethodsMixin):
             plugin_data = initial_values
 
         context.update(plugin_data)
+        # Themes can hide a section from visitors until something is saved.
+        context["uses_initial_data"] = uses_initial_data
         context["edit_url"] = self.inline.get_edit_url(resume_pk)
         context["show_edit_button"] = edit
         context["templates"] = self.templates.for_theme(theme)

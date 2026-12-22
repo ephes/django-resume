@@ -31,6 +31,15 @@ choice, keeps the editing form open with its error message. The saved settings
 remain unchanged. A rejected theme-name submission retains the selected resume
 language for correction.
 
+The headwind theme
+==================
+
+Visitors do not see the initial data of the identity, about and skills sections
+before the owner has saved them, nor timeline, education, skills and projects
+sections without entries. The badges
+that new timeline entries and projects start with ("Some Badge", "Another
+Badge") are shown only while editing, where they can be removed.
+
 The editorial theme
 ===================
 
