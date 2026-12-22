@@ -4,6 +4,7 @@ from copy import deepcopy
 from itertools import zip_longest
 
 from ...interchange.coordinator import build_document, collect_adapters
+from ...interchange.pointer import get_pointer
 from ...interchange.report import ExportReport
 from ...models import Resume
 from ...plugins import plugin_registry
@@ -14,6 +15,7 @@ DJANGO_RESUME_META_VERSION = 1
 # The private round-trip envelope is written by the exporter itself. Adapters
 # may not declare it, anything inside it, or an ancestor such as ``/meta``.
 RESERVED_EXPORT_PATHS = ("/meta/django_resume",)
+_TOKEN_ITEMS_PATH = "/meta/django_resume/plugin_data/token/items"
 # Schema-defined ``meta`` keys that describe one concrete document (its
 # location, version and modification time). They go stale once the resume is
 # edited, so only third-party ``meta`` keys are carried over to new exports.
@@ -50,6 +52,23 @@ def portable_document(document: dict) -> dict:
         del meta["django_resume"]
         if not meta:
             del result["meta"]
+    return result
+
+
+def without_access_tokens(document: dict) -> dict:
+    """Return the document without the CV access tokens in its private envelope.
+
+    A token opens exactly the resume it was created for. In an export it would
+    be a leaked secret, and in an import it would open the copy as well. The
+    setting whether a token is required stays. Malformed items stay too: they
+    deny access, and an import refuses them. Returns a copy only when tokens
+    were dropped.
+    """
+    items = get_pointer(document, _TOKEN_ITEMS_PATH)
+    if not isinstance(items, list) or not items:
+        return document
+    result = deepcopy(document)
+    get_pointer(result, "/meta/django_resume/plugin_data/token")["items"] = []
     return result
 
 
@@ -171,6 +190,10 @@ def export_resume(resume: Resume, *, registry=None) -> JsonResumeExport:
                 f"{', '.join(sorted(meta_extensions))} stored at import"
             )
         meta["django_resume"] = django_resume_meta
+    tokenless = without_access_tokens(document)
+    if tokenless is not document:
+        document = tokenless
+        notes.append("CV access tokens are not exported")
     errors = validate_document(document)
     report = ExportReport(
         mapped_plugins=sorted(item.plugin_name for item in resolved),

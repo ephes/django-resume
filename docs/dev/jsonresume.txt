@@ -1266,9 +1266,11 @@ fresh resume without losing django-resume-only fields such as display dates,
 section titles, local image paths, or adapterless plugin data. The standard
 projection remains valid against the vendored JSON Resume v1.0.0 schema; values
 that do not fit portable fields are reported and kept in the extension envelope.
-Because the envelope currently contains application-private plugin payloads,
-including access-control data when token plugins are configured, these exports
-are private backup or migration files rather than public registry uploads unless
+CV access tokens (``token.items``) are left out of every export, including
+unchanged source documents stored by earlier imports, and are dropped on import.
+Only ``token.flat`` with the token requirement is carried over.
+Because the envelope still contains application-private plugin payloads, these
+exports are private backup or migration files rather than public registry uploads unless
 the envelope is removed.
 This also means the raw JSON download is not the ideal input for external JSON
 Resume themes. Users can still render it with tools that ignore unknown
@@ -1306,7 +1308,7 @@ All successful imports also store the parsed source document, the
 adapter-generated source projection, and the imported plugin-data snapshot under
 ``integration_data["json_resume"]``. If a later export's current adapter
 projection and full plugin data still match those stored values, export
-re-emits the parsed source document exactly. The comparison streams sorted-key
+re-emits the parsed source document exactly, apart from CV access tokens. The comparison streams sorted-key
 JSON encoder fragments, preserving distinctions such as booleans versus
 integers and signed zero. A mismatch, a non-JSON value, a non-finite
 number or nesting beyond 64 containers causes export to regenerate the

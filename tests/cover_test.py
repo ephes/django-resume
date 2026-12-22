@@ -411,3 +411,36 @@ def test_plain_cover_removes_first_section_until_an_item_is_added(client, resume
         == "Replacement paragraph."
     )
     assert public.content.count(b"Replacement paragraph.") == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("theme", ["plain", "headwind", "editorial"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_cover_letter_shows_every_section_once(client, resume, theme, count):
+    resume.owner.save()
+    texts = [f"Synthetic paragraph {number}." for number in range(count)]
+    resume.plugin_data = {
+        "theme": {"name": theme},
+        "cover": {
+            "flat": dict(LETTER_DETAILS),
+            "items": [
+                {
+                    "id": f"section-{number}",
+                    "title": f"Heading {number}",
+                    "text": text,
+                    "position": count - number,  # the highest comes first
+                }
+                for number, text in enumerate(texts)
+            ],
+        },
+    }
+    resume.save()
+
+    public = client.get(reverse("resume:detail", kwargs={"slug": resume.slug}))
+
+    assert public.status_code == 200
+    content = public.content.decode()
+    positions = [content.find(text) for text in texts]
+    assert -1 not in positions
+    assert positions == sorted(positions)
+    assert [content.count(text) for text in texts] == [1] * count

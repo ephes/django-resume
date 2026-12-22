@@ -8,10 +8,7 @@ django-resume documentation
 
 Add your resume or CV to your Django website.
 
-See it in action:
-
-- `View a sample resume <https://wersdoerfer.de/resume/queen-cleo/>`_ (Resume format)
-- `View a sample CV <https://wersdoerfer.de/resume/queen-cleo/cv/>`_ (CV format)
+To see it in action, run the :doc:`example project <guide/example_project>`.
 
 .. toctree::
    :maxdepth: 1

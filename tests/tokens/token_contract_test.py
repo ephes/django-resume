@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone as datetime_timezone
-import json
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -8,10 +7,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import connection
 
 from django_resume.plugins.tokens import TokenItemForm, TokenPlugin, is_token_expired
-from django_resume.formats.json_resume.importer import (
-    import_resume_document,
-    load_document_bytes,
-)
+from django_resume.models import Resume
 
 
 @pytest.mark.parametrize(
@@ -141,7 +137,7 @@ def test_malformed_containers_retain_owner_staff_bypass(
 @pytest.mark.parametrize("surrogate", ["\ud800", "\udfff"])
 @pytest.mark.parametrize("valid_sibling", [False, True])
 @pytest.mark.parametrize("reverse_items", [False, True])
-def test_imported_unencodable_secret_does_not_break_protected_requests(
+def test_stored_unencodable_secret_does_not_break_protected_requests(
     user, client, caplog, surrogate, valid_sibling, reverse_items
 ):
     from django.urls import reverse
@@ -153,18 +149,14 @@ def test_imported_unencodable_secret_does_not_break_protected_requests(
         items.append({"id": "valid", "token": valid})
     if reverse_items:
         items.reverse()
-    document = {
-        "basics": {"name": "Synthetic"},
-        "meta": {"django_resume": {"plugin_data": {"token": {"items": items}}}},
-    }
-    # Take the raw escaped-JSON import path, then reload the persisted document.
-    wire = json.dumps(document, ensure_ascii=True).encode("ascii")
+    # Earlier versions imported tokens, including secrets like this one.
     user.save()
-    imported = import_resume_document(
-        load_document_bytes(wire), owner=user, slug="synthetic-surrogate"
+    row = Resume.objects.create(
+        name="Synthetic",
+        slug="synthetic-surrogate",
+        owner=user,
+        plugin_data={"token": {"items": items}},
     )
-    assert imported.report.valid
-    row = imported.resume
     row.refresh_from_db()
     assert any(item["token"] == malformed for item in row.plugin_data["token"]["items"])
     url = reverse("resume:cv", kwargs={"slug": row.slug})

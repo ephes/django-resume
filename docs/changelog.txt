@@ -7,6 +7,12 @@ Unreleased
 
 Fixes
 ^^^^^
+* Leave CV access tokens out of JSON Resume exports and imports. An imported copy
+  took over the tokens of the original, so an old link opened the copy as well.
+  Whether the CV needs a token is still carried over; create new links for the
+  imported resume. Resumes imported by earlier versions are not changed.
+* Show the first section of the cover letter on the page of the ``headwind``
+  theme. It was visible only while editing.
 * Store uploaded images without the place where they were taken. Of the metadata
   only the orientation and the colour profile are kept; the picture itself is
   not re-encoded. Images that are already stored are not changed.
@@ -66,6 +72,8 @@ Fixes
 
 Documentation
 ^^^^^^^^^^^^^
+* Remove the links to a demo resume that no longer exists from the README and
+  the documentation index.
 * Correct contributor setup to sync dependencies before installing hooks with a
   persistent ``prek`` tool (``uv tool install prek``, ``prek install``); document
   optional hook-environment preparation.

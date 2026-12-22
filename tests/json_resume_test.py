@@ -1162,7 +1162,7 @@ def test_portable_only_import_does_not_reemit_ignored_django_resume_plugin_data(
     }
     resume.save()
     source = export_resume(resume)
-    assert source.document["meta"]["django_resume"]["plugin_data"]["token"]["items"]
+    assert "token" in source.document["meta"]["django_resume"]["plugin_data"]
 
     result = import_resume_document(
         source.document,

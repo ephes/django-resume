@@ -213,8 +213,9 @@ do not match JSON Resume's date pattern stay in the extension envelope instead
 of being forced into portable fields.
 Treat django-resume exports as private backup or migration files, not public
 registry uploads: the ``meta.django_resume.plugin_data`` envelope contains
-application-private plugin data, including access-control plugin settings such
-as CV tokens when those are present. Remove the ``meta.django_resume`` envelope
+application-private plugin data, including whether the CV needs a token. The CV
+access tokens themselves are not exported. Files exported by version 0.5.0 and
+earlier can still contain them. Remove the ``meta.django_resume`` envelope
 before sharing an export with third-party JSON Resume hosting or tooling that
 does not need same-application restoration.
 
@@ -405,6 +406,11 @@ By default, a django-resume round-trip export restores
 backup or migration. Select **Standard JSON Resume fields only** to ignore that
 private envelope and import only standard JSON Resume fields through plugin
 adapters.
+CV access tokens are never imported, also not from files that contain them, so a
+link to the original resume does not open the new one. If the CV needs a token,
+create new links for the imported resume. Resumes imported by version 0.5.0 and
+earlier keep the tokens they were imported with; delete those tokens in the
+admin if the old links should not open the copy.
 
 The ``import_json_resume`` management command prints a receipt with the created
 slug to stdout after saving the resume, even if it cannot write diagnostics

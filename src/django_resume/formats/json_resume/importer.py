@@ -35,6 +35,7 @@ from .export import (
     RESERVED_EXPORT_PATHS,
     SOURCE_DOCUMENT_META_KEYS,
     third_party_meta,
+    without_access_tokens,
 )
 from .mapping import is_filled, unimported_item_fields
 from .parsing import (
@@ -596,6 +597,15 @@ def _prepare_resume_import(
         envelope_errors = _validate_restored_plugin_data(envelope.data["plugin_data"])
         if envelope_errors:
             return _invalid_import(envelope_errors)
+        # Also keeps the tokens out of the source document stored for re-export.
+        tokenless = without_access_tokens(document)
+        if tokenless is not document:
+            document = tokenless
+            envelope.data = document["meta"]["django_resume"]
+            envelope.notes.append(
+                "CV access tokens are not imported; links to the original resume "
+                "do not open the new one"
+            )
         plugin_data = deepcopy(envelope.data["plugin_data"])
         report = ImportReport(restored_plugins=sorted(plugin_data))
         report.notes.append("restored plugin data from meta.django_resume.plugin_data")

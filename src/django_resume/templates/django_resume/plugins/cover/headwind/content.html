@@ -16,17 +16,14 @@
       {% if show_edit_button %}
         {% include cover.templates.item %}
       {% else %}
-        {% if forloop.counter > 1 %}
-          {# In non-edit mode the first item is special because it floats around the avatar profile image #}
-          <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-200 hover:shadow-md transition-shadow duration-200">
-            <h3 class="text-xl font-semibold text-slate-800 mb-4 border-l-4 border-blue-500 pl-4">
-              {{ item.title }}
-            </h3>
-            <div class="prose prose-slate max-w-none text-slate-700 leading-relaxed">
-              {{ item.text|safe }}
-            </div>
+        <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-200 hover:shadow-md transition-shadow duration-200">
+          <h3 class="text-xl font-semibold text-slate-800 mb-4 border-l-4 border-blue-500 pl-4">
+            {{ item.title }}
+          </h3>
+          <div class="prose prose-slate max-w-none text-slate-700 leading-relaxed">
+            {{ item.text|safe }}
           </div>
-        {% endif %}
+        </div>
       {% endif %}
     {% endfor %}
   </div>
