@@ -1,6 +1,7 @@
 from tests.editor_helpers import revision_data
 
 import pytest
+from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
 
 from django_resume.plugins.base import LockedResumeMutationMixin
@@ -193,3 +194,99 @@ def test_routed_mutations_serialize_on_postgres(settings, django_user_model):
         second.result(timeout=10)
     row.refresh_from_db(using="other")
     assert row.plugin_data == {"first": True, "second": True}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("side", ["admin", "inline"])
+def test_subclass_permission_rule_covers_every_editor_view(resume, rf, side):
+    """Host projects replace an editor to change who may edit."""
+    from django_resume.plugins import EducationPlugin, IdentityPlugin
+
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.plugin_data = {"education": {"items": [{"id": "school"}]}}
+    resume.save()
+
+    for plugin in (IdentityPlugin(), EducationPlugin()):
+        editor = getattr(plugin, side)
+
+        class NobodyEdits(type(editor)):
+            @staticmethod
+            def check_permissions(request, resume) -> bool:
+                return False
+
+        editor.__class__ = NobodyEdits
+        args = [lambda view: view] if side == "admin" else []
+        patterns = editor.get_urls(*args)
+        denied = 0
+        for pattern in patterns:
+            kwargs = {"resume_id": resume.pk}
+            if "item_id" in str(pattern.pattern):
+                kwargs["item_id"] = "school"
+            for method in ("get", "post"):
+                request = getattr(rf, method)("/")
+                request.user = resume.owner
+                try:
+                    assert pattern.callback(request, **kwargs).status_code == 405
+                except PermissionDenied:
+                    denied += 1
+        assert denied == len(patterns)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("side", ["admin", "inline"])
+def test_unbound_plugin_forms_get_no_positional_arguments(resume, rf, side):
+    """Plugin forms may tell a submission by their positional arguments."""
+    from django_resume.plugins import EducationPlugin, IdentityPlugin
+
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    request = rf.get("/")
+    request.user = resume.owner
+    calls = []
+
+    def recording(form_class):
+        class RecordingForm(form_class):
+            def __init__(self, *args, **kwargs):
+                calls.append(args)
+                super().__init__(*args, **kwargs)
+
+        return RecordingForm
+
+    simple = getattr(IdentityPlugin(), side)
+    simple.form_class = recording(simple.form_class)
+    listing = getattr(EducationPlugin(), side)
+    listing.form_classes = {
+        name: recording(form_class) for name, form_class in listing.form_classes.items()
+    }
+    if side == "admin":
+        simple.get_change_view(request, resume.pk)
+        listing.get_change_view(request, resume.pk)
+        listing.get_add_item_form_view(request, resume.pk)
+    else:
+        simple.get_edit_view(request, resume.pk)
+        listing.get_edit_flat_view(request, resume.pk)
+        listing.get_item_view(request, resume.pk)
+    assert calls == [(), (), ()]
+
+
+@pytest.mark.django_db
+def test_admin_list_page_reads_the_plugin_data_once(resume, rf, monkeypatch):
+    """A storage class may normalize by copying, so reads must not grow with items."""
+    from django_resume.plugins import EducationPlugin
+
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.plugin_data = {"education": {"items": [{"id": str(i)} for i in range(5)]}}
+    resume.save()
+    editor = EducationPlugin().admin
+    reads = []
+    get_data = editor.data.get_data
+    monkeypatch.setattr(
+        editor.data, "get_data", lambda row: reads.append(row) or get_data(row)
+    )
+    request = rf.get("/")
+    request.user = resume.owner
+    assert editor.get_change_view(request, resume.pk).status_code == 200
+    assert len(reads) == 1

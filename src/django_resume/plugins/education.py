@@ -1,9 +1,9 @@
 from copy import deepcopy
-from typing import Any, Type, cast
+from typing import Any, Type
 
 from django import forms
 
-from .base import ListPlugin, ListItemFormMixin, ListInline, ListData, ContextDict
+from .base import ListPlugin, PositionedItemFormMixin, ListInline, ListData, ContextDict
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -59,7 +59,7 @@ class EducationData(ListData):
         return normalize_education_data(super().get_data(resume))
 
 
-class EducationItemForm(ListItemFormMixin, forms.Form):
+class EducationItemForm(PositionedItemFormMixin, forms.Form):
     school_name = forms.CharField(widget=forms.TextInput(), max_length=100)
     school_url = forms.URLField(
         widget=forms.URLInput(), required=False, assume_scheme="https"
@@ -71,10 +71,6 @@ class EducationItemForm(ListItemFormMixin, forms.Form):
     start = forms.CharField(widget=forms.TextInput(), required=False)
     end = forms.CharField(widget=forms.TextInput(), required=False)
     position = forms.IntegerField(widget=forms.NumberInput(), required=False)
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.set_initial_position()
 
     @staticmethod
     def get_initial() -> ContextDict:
@@ -103,17 +99,6 @@ class EducationItemForm(ListItemFormMixin, forms.Form):
         }
         return context
 
-    @staticmethod
-    def get_max_position(items: list[dict]) -> int:
-        positions = [item.get("position", 0) for item in items]
-        return max(positions) if positions else -1
-
-    def set_initial_position(self) -> None:
-        initial = cast(dict[str, Any], self.initial)
-        if "position" not in initial:
-            initial["position"] = self.get_max_position(self.existing_items) + 1
-        self.initial = initial
-
     def clean(self) -> dict[str, Any] | None:
         cleaned_data = super().clean()
         if cleaned_data is None:
@@ -128,19 +113,6 @@ class EducationItemForm(ListItemFormMixin, forms.Form):
         ):
             cleaned_data.pop("area")
         return cleaned_data
-
-    def clean_position(self) -> int:
-        position = self.cleaned_data.get("position", 0) or 0
-        if position < 0:
-            raise forms.ValidationError("Position must be a positive integer.")
-        for item in self.existing_items:
-            if item["id"] == self.cleaned_data["id"]:
-                continue
-            if item.get("position") == position:
-                return self.resolve_taken_position(
-                    self.get_max_position(self.existing_items) + 1
-                )
-        return position
 
 
 class EducationFlatForm(forms.Form):

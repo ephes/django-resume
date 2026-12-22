@@ -52,6 +52,13 @@ Documentation
 * Distinguish Python/Django installer minima from the Python 3.14 and locked
   Django 6.0.11 environment used by the existing checks.
 
+Internal
+^^^^^^^^
+* The admin and inline editors of simple and list plugins share one
+  implementation for permissions, form binding, saving and deleting
+  (``django_resume/plugins/editing.py`` and ``base.py``). Behaviour, URLs and
+  import paths are unchanged; see :doc:`dev/architecture` for the plan.
+
 0.5.0 - 2026-12-01
 ------------------
 

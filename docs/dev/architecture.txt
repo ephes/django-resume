@@ -1,0 +1,61 @@
+============
+Architecture
+============
+
+This page says which module owns which responsibility, and records the plan of
+the restructuring that led to it. It is for contributors; host projects and
+third-party plugins use the documented classes and import paths in the
+reference section.
+
+Compatibility
+-------------
+
+``django_resume.plugins.base``, ``django_resume.formats.json_resume.importer``
+and ``django_resume.formats.json_resume.themes`` are import paths for host
+projects. Code behind them may move to other modules, but every public name
+stays importable there (``tests/public_imports_test.py``). Tests that replace a
+function patch the module that owns it. Restructuring changes no URLs,
+settings, templates, stored data or migrations.
+
+Plugin editors
+--------------
+
+``plugins/editing.py``
+   The rules every change follows, for all plugins, in the admin and inline:
+   who may edit, one locked row per change, the signed revision of the data a
+   form was opened with, and deleting new uploads when a save fails.
+
+``plugins/base.py``
+   The plugin protocol, the storage classes, forms, template paths, and the
+   views of simple and list plugins. ``SimpleEditorMixin`` and
+   ``ListEditorMixin`` hold what the admin and inline editor of a plugin do in
+   the same way: building and binding forms, saving and deleting. ``*Admin``
+   and ``*Inline`` keep only what differs: URLs, templates and the response.
+   ``PositionedItemFormMixin`` holds the position rules of list items.
+
+Restructuring plan (December 2026)
+----------------------------------
+
+Three modules had grown past 1,000 lines. Their size was not the problem by
+itself, so each step below removes a duplicate path or gives one responsibility
+one place, and each step can be released on its own. Order: most important
+first.
+
+1. **Editors of plugins** (done). The admin and inline editors of simple and
+   list plugins repeated permission checks, form binding, revision signing,
+   saving, deleting and upload cleanup up to four times. A security or data
+   loss fix had to be made in every copy. Four item forms repeated the position
+   rules.
+2. **Reading JSON Resume documents.** ``importer.py`` mixes bounded parsing,
+   the fetch of public URLs and the mapping to plugin data. The plugin forms
+   need only the parser, but have to import the importer, which imports the
+   plugins: a cycle hidden in a function-level import.
+3. **JSON Resume themes.** ``themes.py`` mixes the catalog, the private cache
+   directory, npm installs, a bounded process runner, the selection stored on a
+   resume and rendering.
+4. **Theme selector views.** Three views build the same selector context.
+
+Left alone on purpose: ``interchange/`` and the export are already small and
+separate; the plugin publication commands are guarded by detailed recovery
+tests and change rarely; the adapters of the built-in plugins look alike, but
+each one maps other fields.

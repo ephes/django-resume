@@ -43,6 +43,7 @@ See it in action:
     :caption: Developer Documentation
 
     dev/develop
+    dev/architecture
     dev/backlog
     dev/jsonresume
     dev/page_plugins

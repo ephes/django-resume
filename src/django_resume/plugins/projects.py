@@ -7,7 +7,7 @@ from .badges import BadgesField, display_badges, editor_badges_json
 
 from .base import (
     ListPlugin,
-    ListItemFormMixin,
+    PositionedItemFormMixin,
     ListInline,
     ContextDict,
 )
@@ -24,7 +24,7 @@ from ..formats.json_resume.mapping import (
 PROJECT_IMPORTED_KEYS = ("name", "url", "description", "highlights", "keywords")
 
 
-class ProjectItemForm(ListItemFormMixin, forms.Form):
+class ProjectItemForm(PositionedItemFormMixin, forms.Form):
     title = forms.CharField(widget=forms.TextInput())
     url = forms.URLField(widget=forms.URLInput(), required=False, assume_scheme="https")
     description = DescriptionField()
@@ -36,7 +36,6 @@ class ProjectItemForm(ListItemFormMixin, forms.Form):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.set_initial_position()
         self.description_display_html = prepare_description(self)
 
     def badges_as_json(self) -> str:
@@ -70,33 +69,6 @@ class ProjectItemForm(ListItemFormMixin, forms.Form):
         if "badges" in initial and isinstance(initial["badges"], list):
             initial["badges"] = ",".join(initial["badges"])
         self.initial = initial
-
-    @staticmethod
-    def get_max_position(items: list[dict]) -> int:
-        """Return the maximum position value from the existing items."""
-        positions = [item.get("position", 0) for item in items]
-        return max(positions) if positions else -1
-
-    def set_initial_position(self) -> None:
-        """Set the position to the next available position."""
-        initial = cast(dict[str, Any], self.initial)
-        if "position" not in initial:
-            initial["position"] = self.get_max_position(self.existing_items) + 1
-        self.initial = initial
-
-    def clean_position(self) -> int:
-        position = self.cleaned_data.get("position", 0) or 0
-        if position < 0:
-            raise forms.ValidationError("Position must be a positive integer.")
-        for item in self.existing_items:
-            if item["id"] == self.cleaned_data["id"]:
-                # updating the existing item, so we can skip checking its position
-                continue
-            if item.get("position") == position:
-                return self.resolve_taken_position(
-                    self.get_max_position(self.existing_items) + 1
-                )
-        return position
 
 
 class ProjectFlatForm(forms.Form):

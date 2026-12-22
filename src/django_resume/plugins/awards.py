@@ -1,8 +1,8 @@
-from typing import Type, cast, Any
+from typing import Type, Any
 
 from django import forms
 
-from .base import ListPlugin, ListItemFormMixin, ListInline, ContextDict
+from .base import ListPlugin, PositionedItemFormMixin, ListInline, ContextDict
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -11,16 +11,12 @@ from ..formats.json_resume.dates import is_valid_resume_date
 AWARD_IMPORTED_KEYS = ("title", "date", "awarder", "summary")
 
 
-class AwardsItemForm(ListItemFormMixin, forms.Form):
+class AwardsItemForm(PositionedItemFormMixin, forms.Form):
     title = forms.CharField(widget=forms.TextInput())
     project = forms.CharField(widget=forms.TextInput(), required=False)
     awarder = forms.CharField(required=False, strip=False)
     year = forms.CharField(widget=forms.TextInput(), required=False)
     position = forms.IntegerField(widget=forms.NumberInput(), required=False)
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.set_initial_position()
 
     @staticmethod
     def get_initial() -> ContextDict:
@@ -38,36 +34,12 @@ class AwardsItemForm(ListItemFormMixin, forms.Form):
         }
         return context
 
-    @staticmethod
-    def get_max_position(items: list[dict]) -> int:
-        positions = [item.get("position", 0) for item in items]
-        return max(positions) if positions else -1
-
-    def set_initial_position(self) -> None:
-        initial = cast(dict[str, Any], self.initial)
-        if "position" not in initial:
-            initial["position"] = self.get_max_position(self.existing_items) + 1
-        self.initial = initial
-
     def clean(self) -> dict[str, Any] | None:
         cleaned_data = super().clean()
         # An older custom template can still submit the other award fields.
         if cleaned_data is not None and self.add_prefix("awarder") not in self.data:
             cleaned_data.pop("awarder", None)
         return cleaned_data
-
-    def clean_position(self) -> int:
-        position = self.cleaned_data.get("position", 0) or 0
-        if position < 0:
-            raise forms.ValidationError("Position must be a positive integer.")
-        for item in self.existing_items:
-            if item["id"] == self.cleaned_data["id"]:
-                continue
-            if item.get("position") == position:
-                return self.resolve_taken_position(
-                    self.get_max_position(self.existing_items) + 1
-                )
-        return position
 
 
 class AwardsFlatForm(forms.Form):

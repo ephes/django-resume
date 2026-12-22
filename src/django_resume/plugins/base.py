@@ -1,11 +1,5 @@
 import copy
-import hashlib
 import json
-from contextlib import contextmanager
-from collections.abc import Iterator
-from uuid import uuid4
-from urllib.parse import urlencode
-
 from typing import (
     Protocol,
     runtime_checkable,
@@ -16,21 +10,17 @@ from typing import (
     TYPE_CHECKING,
     TypeVar,
 )
+from uuid import uuid4
 
 from django import forms
 from django.contrib.auth.decorators import login_required
 from django.http import HttpResponse, HttpRequest
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import render
 from django.template import TemplateDoesNotExist
 from django.template.loader import get_template
 from django.urls import reverse, path, URLPattern
-from django.utils.html import format_html
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
-from django.core import signing
-from django.core.exceptions import PermissionDenied
-from django.db import router, transaction
 
-from ..images import ImageFormMixin
 from ..markdown import (
     MAX_EDITOR_INPUT_CHARS,
     markdown_to_textarea_input,
@@ -38,8 +28,22 @@ from ..markdown import (
     textarea_input_to_html,
     textarea_input_to_markdown,
 )
-from ..theme_names import is_valid_theme_name
+from ..images import ImageFormMixin as ImageFormMixin
 from ..models import Resume
+from ..theme_names import is_valid_theme_name
+from .editing import (
+    DELETE_REVISION_FIELD as DELETE_REVISION_FIELD,
+    EDIT_REVISION_FIELD as EDIT_REVISION_FIELD,
+    AdminEditorMixin,
+    InlineEditorMixin,
+    LockedResumeMutationMixin,
+    discard_uploads_on_error,
+    edit_revision_claims as edit_revision_claims,
+    item_delete_is_current,
+    set_edit_revision,
+    signed_item_delete_url,
+    valid_edit_form,
+)
 
 # Deleting an item changes data, so it must never be reachable via GET (Django
 # skips the CSRF check for safe methods). htmx sends DELETE; POST is accepted for
@@ -106,8 +110,10 @@ class Plugin(Protocol):
         ...  # pragma: no cover
 
 
-class SimpleData:
-    def __init__(self, *, plugin_name: str):
+class PluginData:
+    """Where a plugin keeps its data in ``Resume.plugin_data``."""
+
+    def __init__(self, *, plugin_name: str) -> None:
         self.plugin_name = plugin_name
 
     def get_data(self, resume: Resume) -> dict:
@@ -119,6 +125,8 @@ class SimpleData:
         resume.plugin_data[self.plugin_name] = data
         return resume
 
+
+class SimpleData(PluginData):
     def create(self, resume: Resume, data: dict) -> Resume:
         return self.set_data(resume, data)
 
@@ -209,123 +217,36 @@ class SimpleJsonForm(forms.Form):
     plugin_data = StrictObjectJSONField(widget=forms.Textarea, required=False)
 
 
-EDIT_REVISION_FIELD = "edit_revision"
-# Delete URLs carry their own revision parameter: htmx appends the enclosing
-# form's fields (including its ``edit_revision``) to DELETE query strings, and a
-# shared name would let the item-scope token shadow the delete-scope token.
-DELETE_REVISION_FIELD = "delete_revision"
+class SimpleEditorMixin(LockedResumeMutationMixin):
+    """Editing the one form of a simple plugin, in the admin and inline."""
+
+    plugin_name: str
+    form_class: type[forms.Form]
+    data: SimpleData
+
+    def get_form_initial(self, plugin_data: dict) -> dict:
+        return plugin_data
+
+    def build_form(
+        self,
+        resume: Resume,
+        plugin_data: dict,
+        post_url: str,
+        *,
+        submitted: HttpRequest | None = None,
+    ) -> forms.Form:
+        """Return the form for ``plugin_data``, bound to what a request submitted."""
+        # An unbound form gets no positional arguments: plugin forms may tell a
+        # submission by them.
+        bound = (submitted.POST, submitted.FILES) if submitted else ()
+        form_class: Any = self.form_class
+        form = form_class(*bound, initial=self.get_form_initial(plugin_data))
+        set_edit_revision(form, resume, self.plugin_name, "simple", plugin_data)
+        setattr(form, "post_url", post_url)  # make mypy happy
+        return form
 
 
-def edit_revision_claims(
-    resume_id: int, plugin_name: str, scope: str, state: Any
-) -> list:
-    fingerprint = hashlib.sha256(
-        json.dumps(state, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    return [resume_id, plugin_name, scope, fingerprint]
-
-
-def signed_item_delete_url(
-    url: str, resume_id: int, plugin_name: str, item: dict
-) -> str:
-    claims = edit_revision_claims(
-        resume_id, plugin_name, "delete-item:" + item["id"], item
-    )
-    token = signing.dumps(claims, salt="django_resume.edit")
-    return url + "?" + urlencode({DELETE_REVISION_FIELD: token})
-
-
-def item_delete_is_current(
-    request: HttpRequest, resume: Resume, plugin_name: str, item: dict | None
-) -> bool:
-    if item is None:
-        return False
-    value = request.GET.get(DELETE_REVISION_FIELD) or request.POST.get(
-        DELETE_REVISION_FIELD, ""
-    )
-    form = forms.Form({EDIT_REVISION_FIELD: value})
-    set_edit_revision(form, resume, plugin_name, "delete-item:" + item["id"], item)
-    return form.is_valid()
-
-
-def set_edit_revision(
-    form: forms.Form,
-    resume: Resume,
-    plugin_name: str,
-    scope: str,
-    state: Any,
-    *,
-    refresh: bool = False,
-) -> None:
-    """Bind a form to just the section/item it can replace, before cleaning uploads."""
-    expected = edit_revision_claims(resume.pk, plugin_name, scope, state)
-
-    def validate_revision(value: str) -> None:
-        try:
-            actual = signing.loads(value, salt="django_resume.edit")
-        except signing.BadSignature:
-            actual = None
-        if actual != expected:
-            raise forms.ValidationError(
-                "This section changed since you opened it. Reload the editor and reapply your changes."
-            )
-
-    token = signing.dumps(expected, salt="django_resume.edit")
-    form.fields[EDIT_REVISION_FIELD] = forms.CharField(
-        widget=forms.HiddenInput,
-        initial=token,
-        validators=[validate_revision],
-        error_messages={"required": "Reload the editor before saving this section."},
-    )
-    if refresh and form.is_bound:
-        refreshed_data = {key: form.data[key] for key in form.data}
-        refreshed_data[EDIT_REVISION_FIELD] = token
-        form.data = refreshed_data
-
-
-def valid_edit_form(form: forms.Form) -> bool:
-    valid = form.is_valid()
-    # Revision metadata belongs to the editor, never to stored plugin data.
-    form.cleaned_data.pop(EDIT_REVISION_FIELD, None)
-    return valid
-
-
-class LockedResumeMutationMixin:
-    def check_permissions(self, request: HttpRequest, resume: Resume) -> bool:
-        raise NotImplementedError
-
-    def get_locked_resume_or_error(
-        self, request: HttpRequest, resume_id: int, *, using: str | None = None
-    ) -> Resume:
-        """Return a locked resume row or raise 404/403 for invalid access."""
-        using = using or router.db_for_write(Resume, resume_id=resume_id)
-        resume = get_object_or_404(
-            Resume.objects.using(using).select_for_update(), id=resume_id
-        )
-        if not self.check_permissions(request, resume):
-            raise PermissionDenied("Permission denied")
-        return resume
-
-    @contextmanager
-    def locked_resume(self, request: HttpRequest, resume_id: int) -> Iterator[Resume]:
-        using = router.db_for_write(Resume, resume_id=resume_id)
-        with transaction.atomic(using=using):
-            yield self.get_locked_resume_or_error(request, resume_id, using=using)
-
-    @staticmethod
-    def save_plugin_data(resume: Resume) -> None:
-        resume.save(using=resume._state.db, update_fields=["plugin_data"])
-
-    def mutate_resume_plugin_data(
-        self, request: HttpRequest, resume_id: int, mutate: Callable[[Resume], object]
-    ) -> Resume:
-        with self.locked_resume(request, resume_id) as resume:
-            mutate(resume)
-            self.save_plugin_data(resume)
-            return resume
-
-
-class SimpleAdmin(LockedResumeMutationMixin):
+class SimpleAdmin(AdminEditorMixin, SimpleEditorMixin):
     admin_template = "django_resume/admin/simple_plugin_admin_view.html"
     change_form = "django_resume/admin/simple_plugin_admin_form.html"
 
@@ -342,29 +263,11 @@ class SimpleAdmin(LockedResumeMutationMixin):
         self.form_class = form_class
         self.data = data
 
-    @staticmethod
-    def check_permissions(request: HttpRequest, resume: Resume) -> bool:
-        is_owner = resume.owner == request.user
-        is_staff = request.user.is_staff
-        return is_owner and is_staff
-
-    def get_resume_or_error(self, request: HttpRequest, resume_id: int) -> Resume:
-        """Returns the resume or generates a 404 or 403 response."""
-        resume = get_object_or_404(Resume, id=resume_id)
-        if not self.check_permissions(request, resume):
-            raise PermissionDenied("Permission denied")
-        return resume
-
-    def get_change_url(self, resume_id: int) -> str:
-        return reverse(
-            f"admin:{self.plugin_name}-admin-change", kwargs={"resume_id": resume_id}
-        )
-
-    def get_admin_link(self, resume_id: int) -> str:
-        url = self.get_change_url(resume_id)
-        return format_html(
-            '<a href="{}">{}</a>', url, f"Edit {self.plugin_verbose_name}"
-        )
+    def get_form_initial(self, plugin_data: dict) -> dict:
+        # SimpleJsonForm edits all plugin data in its one JSONField.
+        if self.form_class == SimpleJsonForm:
+            return {"plugin_data": plugin_data}
+        return plugin_data
 
     def get_change_post_url(self, resume_id: int) -> str:
         return reverse(
@@ -377,33 +280,13 @@ class SimpleAdmin(LockedResumeMutationMixin):
         to edit the plugin data.
         """
         resume = self.get_resume_or_error(request, resume_id)
-        plugin_data = self.data.get_data(resume)
-        initial = (
-            {"plugin_data": plugin_data}
-            if self.form_class == SimpleJsonForm
-            else plugin_data
+        form = self.build_form(
+            resume, self.data.get_data(resume), self.get_change_post_url(resume.pk)
         )
-        form = self.form_class(initial=initial)
-        set_edit_revision(form, resume, self.plugin_name, "simple", plugin_data)
-        setattr(
-            form, "post_url", self.get_change_post_url(resume.pk)
-        )  # make mypy happy
         context = {
-            "title": f"{self.plugin_verbose_name} for {resume.name}",
-            "resume": resume,
-            "opts": Resume._meta,
+            **self.get_change_context(resume),
             "form": form,
             "form_template": self.change_form,
-            # context for admin/change_form.html template
-            "add": False,
-            "change": True,
-            "is_popup": False,
-            "save_as": False,
-            "has_add_permission": False,
-            "has_view_permission": True,
-            "has_change_permission": True,
-            "has_delete_permission": False,
-            "has_editable_inline_admin_formsets": False,
         }
         return render(request, self.admin_template, context)
 
@@ -412,29 +295,22 @@ class SimpleAdmin(LockedResumeMutationMixin):
         Handle post requests to update the plugin data and returns either the main template or
         the form with errors.
         """
-        form = None
-        try:
+        with discard_uploads_on_error() as saving:
             with self.locked_resume(request, resume_id) as resume:
                 # Validate against the locked, stored data: fields like an image
                 # upload fall back to their initial value when nothing is posted,
                 # so without it a save would drop the stored image.
-                stored_data = dict(self.data.get_data(resume))
-                if self.form_class == SimpleJsonForm:
-                    # special case for the SimpleJsonForm which has a JSONField for the plugin data
-                    initial = {"plugin_data": stored_data}
-                else:
-                    initial = stored_data
-                form = self.form_class(request.POST, request.FILES, initial=initial)
-                set_edit_revision(form, resume, self.plugin_name, "simple", stored_data)
-                setattr(
-                    form, "post_url", self.get_change_post_url(resume.pk)
-                )  # make mypy happy
-                context = {"form": form}
+                form = self.build_form(
+                    resume,
+                    dict(self.data.get_data(resume)),
+                    self.get_change_post_url(resume.pk),
+                    submitted=request,
+                )
+                saving.append(form)
                 if valid_edit_form(form):
+                    plugin_data = form.cleaned_data
                     if self.form_class == SimpleJsonForm:
-                        plugin_data = form.cleaned_data["plugin_data"]
-                    else:
-                        plugin_data = form.cleaned_data
+                        plugin_data = plugin_data["plugin_data"]
                     resume = self.data.update(resume, plugin_data)
                     self.save_plugin_data(resume)
                     set_edit_revision(
@@ -445,12 +321,7 @@ class SimpleAdmin(LockedResumeMutationMixin):
                         self.data.get_data(resume),
                         refresh=True,
                     )
-        except Exception:
-            if isinstance(form, ImageFormMixin):
-                form.cleanup_new_image_uploads()
-            raise
-        setattr(form, "post_url", self.get_change_post_url(resume.pk))
-        return render(request, self.change_form, context)
+        return render(request, self.change_form, {"form": form})
 
     def get_urls(self, admin_view: Callable) -> URLPatterns:
         """
@@ -611,7 +482,7 @@ def resolve_fragment_templates(
     return templates.for_theme("plain")
 
 
-class SimpleInline(LockedResumeMutationMixin):
+class SimpleInline(InlineEditorMixin, SimpleEditorMixin):
     def __init__(
         self,
         *,
@@ -639,73 +510,53 @@ class SimpleInline(LockedResumeMutationMixin):
             f"django_resume:{self.plugin_name}-post", kwargs={"resume_id": resume_id}
         )
 
-    @staticmethod
-    def check_permissions(request: HttpRequest, resume: Resume) -> bool:
-        return resume.owner == request.user
-
-    def get_resume_or_error(self, request: HttpRequest, resume_id: int) -> Resume:
-        """Returns the resume or generates a 404 or 403 response."""
-        resume = get_object_or_404(Resume, id=resume_id)
-        if not self.check_permissions(request, resume):
-            raise PermissionDenied("Permission denied")
-        return resume
-
     def get_edit_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Return the inline edit form for the plugin."""
         resume = self.get_resume_or_error(request, resume_id)
         templates = resolve_fragment_templates(self.templates, resume, "form")
-        plugin_data = self.data.get_data(resume)
-        form = self.form_class(initial=plugin_data)
-        set_edit_revision(form, resume, self.plugin_name, "simple", plugin_data)
-        setattr(form, "post_url", self.get_post_url(resume.pk))  # make mypy happy
-        context = {"form": form}
-        return templates.render(request, SimpleTemplateName("form"), context)
+        form = self.build_form(
+            resume, self.data.get_data(resume), self.get_post_url(resume.pk)
+        )
+        return templates.render(request, SimpleTemplateName("form"), {"form": form})
 
     def post_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """
         Handle post requests to update the plugin data and returns either the main template or
         the form with errors.
         """
-        form = None
-        try:
+        with discard_uploads_on_error() as saving:
             with self.locked_resume(request, resume_id) as resume:
-                plugin_data = self.data.get_data(resume)
-                form_class = self.form_class
-                form = form_class(request.POST, request.FILES, initial=plugin_data)
-                set_edit_revision(form, resume, self.plugin_name, "simple", plugin_data)
-                setattr(
-                    form, "post_url", self.get_post_url(resume.pk)
-                )  # make mypy happy
+                form = self.build_form(
+                    resume,
+                    self.data.get_data(resume),
+                    self.get_post_url(resume.pk),
+                    submitted=request,
+                )
+                saving.append(form)
                 context: dict[str, Any] = {"form": form}
-                if valid_edit_form(form):
-                    # update the plugin data and render the main template
-                    resume = self.data.update(resume, form.cleaned_data)
-                    self.save_plugin_data(resume)
-                    # update the context with the new plugin data from plugin
-                    updated_plugin_data = self.data.get_data(resume)
+                if not valid_edit_form(form):
+                    # render the form again with errors
                     templates = resolve_fragment_templates(
-                        self.templates, resume, "main"
+                        self.templates, resume, "form"
                     )
-                    context[self.plugin_name] = self.get_context(
-                        # passing the theme is really important!
-                        request,
-                        updated_plugin_data,
-                        resume.pk,
-                        context=context,
-                        theme=templates.theme,
-                    )
-                    context["show_edit_button"] = True
-                    context[self.plugin_name]["edit_url"] = self.get_edit_url(resume.pk)
                     return templates.render(
-                        request, SimpleTemplateName("main"), context
+                        request, SimpleTemplateName("form"), context
                     )
-                # render the form again with errors
-                templates = resolve_fragment_templates(self.templates, resume, "form")
-                return templates.render(request, SimpleTemplateName("form"), context)
-        except Exception:
-            if isinstance(form, ImageFormMixin):
-                form.cleanup_new_image_uploads()
-            raise
+                # update the plugin data and render the main template
+                resume = self.data.update(resume, form.cleaned_data)
+                self.save_plugin_data(resume)
+                templates = resolve_fragment_templates(self.templates, resume, "main")
+                context[self.plugin_name] = self.get_context(
+                    # passing the theme is really important!
+                    request,
+                    self.data.get_data(resume),
+                    resume.pk,
+                    context=context,
+                    theme=templates.theme,
+                )
+                context["show_edit_button"] = True
+                context[self.plugin_name]["edit_url"] = self.get_edit_url(resume.pk)
+                return templates.render(request, SimpleTemplateName("main"), context)
 
     def get_urls(self) -> URLPatterns:
         """
@@ -728,7 +579,41 @@ class SimpleInline(LockedResumeMutationMixin):
         return urls
 
 
-class SimplePlugin:
+class PluginMethodsMixin:
+    """The protocol methods simple and list plugins answer in the same way."""
+
+    data: Any
+    admin: Any
+    inline: Any
+
+    def get_admin_urls(self, admin_view: Callable) -> URLPatterns:
+        return self.admin.get_urls(admin_view)
+
+    def get_admin_link(self, resume_id: int | None) -> str:
+        if resume_id is None:
+            return ""
+        return self.admin.get_admin_link(resume_id)
+
+    def get_inline_urls(self) -> URLPatterns:
+        return self.inline.get_urls()
+
+    def get_data(self, resume: Resume) -> dict:
+        return self.data.get_data(resume)
+
+    def get_structured_data(self, resume: Resume) -> dict:
+        """Format-neutral, normalized facts for export. Default: no facts."""
+        return {}
+
+    def get_export_adapters(self) -> dict[str, "ExportAdapter"]:
+        """Map of format id -> export adapter. Default: none."""
+        return {}
+
+    def get_import_adapters(self) -> dict[str, "ImportAdapter"]:
+        """Map of format id -> import adapter. Default: none."""
+        return {}
+
+
+class SimplePlugin(PluginMethodsMixin):
     """
     A simple plugin that only stores a json serializable dict of data. It's simple,
     because there is only one form for the plugin data and no items with IDs or other
@@ -739,6 +624,9 @@ class SimplePlugin:
     verbose_name = "Simple Plugin"
     capabilities: tuple[str, ...] = ()
     template_class: type[ThemedTemplates] = SimpleThemedTemplates
+    data: SimpleData
+    admin: SimpleAdmin
+    inline: SimpleInline
     init_hooks: list[Callable] = []
 
     def __init__(self):
@@ -827,32 +715,6 @@ class SimplePlugin:
             return self.inline_form_class
         return SimpleJsonForm  # default
 
-    def get_admin_urls(self, admin_view: Callable) -> URLPatterns:
-        return self.admin.get_urls(admin_view)
-
-    def get_admin_link(self, resume_id: int | None) -> str:
-        if resume_id is None:
-            return ""
-        return self.admin.get_admin_link(resume_id)
-
-    def get_inline_urls(self) -> URLPatterns:
-        return self.inline.get_urls()
-
-    def get_data(self, resume: Resume) -> dict:
-        return self.data.get_data(resume)
-
-    def get_structured_data(self, resume: Resume) -> dict:
-        """Format-neutral, normalized facts for export. Default: no facts."""
-        return {}
-
-    def get_export_adapters(self) -> dict[str, "ExportAdapter"]:
-        """Map of format id -> export adapter. Default: none."""
-        return {}
-
-    def get_import_adapters(self) -> dict[str, "ImportAdapter"]:
-        """Map of format id -> import adapter. Default: none."""
-        return {}
-
 
 class ListItemFormMixin(forms.Form):
     id = forms.CharField(widget=forms.HiddenInput(), required=False)
@@ -897,6 +759,43 @@ class ListItemFormMixin(forms.Form):
         return next_position
 
 
+class PositionedItemFormMixin(ListItemFormMixin):
+    """
+    An item form whose ``position`` field orders the list. New items are proposed
+    the position after the last one, and no two items share a position.
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.set_initial_position()
+
+    @staticmethod
+    def get_max_position(items: list[dict]) -> int:
+        """Return the maximum position value from the existing items."""
+        positions = [item.get("position", 0) for item in items]
+        return max(positions) if positions else -1
+
+    def set_initial_position(self) -> None:
+        """Set the position to the next available position."""
+        initial = cast(dict[str, Any], self.initial)
+        if "position" not in initial:
+            initial["position"] = self.get_max_position(self.existing_items) + 1
+
+    def clean_position(self) -> int:
+        position = self.cleaned_data.get("position", 0) or 0
+        if position < 0:
+            raise forms.ValidationError("Position must be a positive integer.")
+        for item in self.existing_items:
+            if item["id"] == self.cleaned_data["id"]:
+                # updating the existing item, so we can skip checking its position
+                continue
+            if item.get("position") == position:
+                return self.resolve_taken_position(
+                    self.get_max_position(self.existing_items) + 1
+                )
+        return position
+
+
 class ListThemedTemplates(ThemedTemplates):
     """Handle Template paths for ListPlugin instances."""
 
@@ -911,20 +810,14 @@ class ListThemedTemplates(ThemedTemplates):
         }
 
 
-class ListData:
+class ListData(PluginData):
     """
     This class contains the logic of the list plugin concerned with the data handling.
 
     Simple crud operations are supported.
     """
 
-    def __init__(self, *, plugin_name: str) -> None:
-        self.plugin_name = plugin_name
-
     # read
-    def get_data(self, resume: Resume) -> dict:
-        return resume.plugin_data.get(self.plugin_name, {})
-
     def get_item_by_id(self, resume: Resume, item_id: str) -> dict | None:
         items = self.get_data(resume).get("items", [])
         for item in items:
@@ -933,12 +826,6 @@ class ListData:
         return None
 
     # write
-    def set_data(self, resume: Resume, data: dict) -> Resume:
-        if not resume.plugin_data:
-            resume.plugin_data = {}
-        resume.plugin_data[self.plugin_name] = data
-        return resume
-
     def create(self, resume: Resume, data: dict) -> Resume:
         """Create an item in the items list of this plugin."""
         plugin_data = self.get_data(resume)
@@ -975,7 +862,107 @@ class ListData:
         return self.set_data(resume, plugin_data)
 
 
-class ListAdmin(LockedResumeMutationMixin):
+class ListEditorMixin(LockedResumeMutationMixin):
+    """Editing the flat form and the items of a list plugin, in the admin and inline."""
+
+    plugin_name: str
+    form_classes: dict
+    data: ListData
+
+    def build_flat_form(
+        self,
+        resume: Resume,
+        plugin_data: dict,
+        post_url: str,
+        *,
+        submitted: HttpRequest | None = None,
+    ) -> Any:
+        """Return the form for the flat data, bound to what a request submitted."""
+        flat = plugin_data.get("flat", {})
+        bound = (submitted.POST, submitted.FILES) if submitted else ()
+        form = self.form_classes["flat"](*bound, initial=flat)
+        set_edit_revision(form, resume, self.plugin_name, "flat", flat)
+        form.post_url = post_url
+        return form
+
+    def build_item_form(
+        self,
+        resume: Resume,
+        plugin_data: dict,
+        post_url: str,
+        *,
+        initial: dict,
+        stored_item: dict | None,
+    ) -> Any:
+        """
+        Return an unbound form for ``stored_item`` or, without one, for a new item.
+
+        ``initial`` is copied, because item forms fill in missing values.
+        """
+        form = self.form_classes["item"](
+            initial=copy.deepcopy(initial),
+            resume=resume,
+            existing_items=plugin_data.get("items", []),
+        )
+        set_edit_revision(
+            form, resume, self.plugin_name, "item:" + form.item_id, stored_item
+        )
+        form.post_url = post_url
+        return form
+
+    def bind_item_form(
+        self, request: HttpRequest, resume: Resume, post_url: str
+    ) -> Any:
+        """Bind the item form to the posted data and the stored item it may update."""
+        item_id = request.POST.get("id", "")
+        stored_item = self.data.get_item_by_id(resume, item_id)
+        form = self.form_classes["item"](
+            request.POST,
+            request.FILES,
+            initial=copy.deepcopy(stored_item),
+            resume=resume,
+            existing_items=self.data.get_data(resume).get("items", []),
+        )
+        set_edit_revision(
+            form, resume, self.plugin_name, "item:" + item_id, stored_item
+        )
+        form.post_url = post_url
+        return form
+
+    def save_item(self, resume: Resume, form: Any) -> dict:
+        """Store a valid item form as an update or a new item; return the stored item."""
+        data = form.cleaned_data
+        item_id = data.get("id") or ""
+        if self.data.get_item_by_id(resume, item_id) is not None:
+            resume = self.data.update(resume, data)
+        else:
+            item_id = data["id"] = item_id or str(uuid4())
+            resume = self.data.create(resume, data)
+            # A form shown again after creating the item now edits that item.
+            form.data = form.data.copy()
+            form.data["id"] = item_id
+            if "position" in data:
+                form.data["position"] = data["position"]
+        self.save_plugin_data(resume)
+        return cast(dict, self.data.get_item_by_id(resume, item_id))
+
+    def delete_item_view(
+        self, request: HttpRequest, resume_id: int, item_id: str
+    ) -> HttpResponse:
+        """Delete an item from the items list of this plugin."""
+        with self.locked_resume(request, resume_id) as resume:
+            item = self.data.get_item_by_id(resume, item_id)
+            if not item_delete_is_current(request, resume, self.plugin_name, item):
+                return HttpResponse(
+                    "This item changed since you opened it. Reload the page before deleting it.",
+                    status=409,
+                )
+            resume = self.data.delete(resume, {"id": item_id})
+            self.save_plugin_data(resume)
+        return HttpResponse(status=200)
+
+
+class ListAdmin(AdminEditorMixin, ListEditorMixin):
     """
     This class contains the logic of the list plugin concerned with the Django admin interface.
 
@@ -1008,28 +995,6 @@ class ListAdmin(LockedResumeMutationMixin):
         self.plugin_verbose_name = plugin_verbose_name
         self.form_classes = form_classes
         self.data = data
-
-    def get_change_url(self, resume_id: int) -> str:
-        """
-        Main admin view for this plugin. This view should display a list of item
-        forms with update buttons for existing items and a button to get a form to
-        add a new item. And a form to change the data for the plugin that is stored
-        in a flat format.
-        """
-        return reverse(
-            f"admin:{self.plugin_name}-admin-change", kwargs={"resume_id": resume_id}
-        )
-
-    def get_admin_link(self, resume_id: int) -> str:
-        """
-        Return a link to the main admin view for this plugin. This is used to have the
-        plugins show up as readonly fields in the resume change view and to have a link
-        to be able to edit the plugin data.
-        """
-        url = self.get_change_url(resume_id)
-        return format_html(
-            '<a href="{}">{}</a>', url, f"Edit {self.plugin_verbose_name}"
-        )
 
     def get_change_flat_post_url(self, resume_id: int) -> str:
         """Used for create and update flat data."""
@@ -1068,162 +1033,77 @@ class ListAdmin(LockedResumeMutationMixin):
 
     # crud views
 
-    @staticmethod
-    def check_permissions(request: HttpRequest, resume: Resume) -> bool:
-        is_owner = resume.owner == request.user
-        is_staff = request.user.is_staff
-        return is_owner and is_staff
-
-    def get_resume_or_error(self, request: HttpRequest, resume_id: int) -> Resume:
-        """Returns the resume or generates a 404 or 403 response."""
-        resume = get_object_or_404(Resume, id=resume_id)
-        if not self.check_permissions(request, resume):
-            raise PermissionDenied("Permission denied")
-        return resume
-
     def get_add_item_form_view(
         self, request: HttpRequest, resume_id: int
     ) -> HttpResponse:
         """Return a single empty form to add a new item."""
         resume = self.get_resume_or_error(request, resume_id)
-        form_class = self.form_classes["item"]
-        existing_items = self.data.get_data(resume).get("items", [])
-        form = form_class(initial={}, resume=resume, existing_items=existing_items)
-        set_edit_revision(form, resume, self.plugin_name, "item:" + form.item_id, None)
-        form.post_url = self.get_change_item_post_url(resume.pk)
-        context = {"form": form}
-        return render(request, self.admin_item_change_form_template, context)
+        form = self.build_item_form(
+            resume,
+            self.data.get_data(resume),
+            self.get_change_item_post_url(resume.pk),
+            initial={},
+            stored_item=None,
+        )
+        return render(request, self.admin_item_change_form_template, {"form": form})
 
     def get_change_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Return the main admin view for this plugin."""
         resume = self.get_resume_or_error(request, resume_id)
-        context = {
-            "title": f"{self.plugin_verbose_name} for {resume.name}",
-            "resume": resume,
-            "opts": Resume._meta,
-            # context for admin/change_form.html template
-            "add": False,
-            "change": True,
-            "is_popup": False,
-            "save_as": False,
-            "has_add_permission": False,
-            "has_view_permission": True,
-            "has_change_permission": True,
-            "has_delete_permission": False,
-            "has_editable_inline_admin_formsets": False,
-        }
         plugin_data = self.data.get_data(resume)
-        form_classes = self.form_classes
-        # flat form
-        flat_form_class = form_classes["flat"]
-        flat_form = flat_form_class(initial=plugin_data.get("flat", {}))
-        set_edit_revision(
-            flat_form, resume, self.plugin_name, "flat", plugin_data.get("flat", {})
-        )
-        flat_form.post_url = self.get_change_flat_post_url(resume.pk)
-        context["flat_form"] = flat_form
-        # item forms
-        item_form_class = form_classes["item"]
-        initial_items_data = plugin_data.get("items", [])
-        post_url = self.get_change_item_post_url(resume.id)
         item_forms = []
-        for initial_item_data in initial_items_data:
-            form = item_form_class(
-                initial=copy.deepcopy(initial_item_data),
-                resume=resume,
-                existing_items=initial_items_data,
-            )
-            set_edit_revision(
-                form,
+        for item in plugin_data.get("items", []):
+            form = self.build_item_form(
                 resume,
-                self.plugin_name,
-                "item:" + initial_item_data["id"],
-                initial_item_data,
+                plugin_data,
+                self.get_change_item_post_url(resume.pk),
+                initial=item,
+                stored_item=item,
             )
-            form.post_url = post_url
-            form.delete_url = self.get_delete_item_url(
-                resume.id, initial_item_data["id"], item=initial_item_data
-            )
+            form.delete_url = self.get_delete_item_url(resume.pk, item["id"], item=item)
             item_forms.append(form)
-        context["add_item_form_url"] = self.get_item_add_form_url(resume.id)
-        context["item_forms"] = item_forms
+        context = {
+            **self.get_change_context(resume),
+            "flat_form": self.build_flat_form(
+                resume, plugin_data, self.get_change_flat_post_url(resume.pk)
+            ),
+            "add_item_form_url": self.get_item_add_form_url(resume.pk),
+            "item_forms": item_forms,
+        }
         return render(request, self.admin_change_form_template, context)
 
     def post_item_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to create or update a single item."""
         with self.locked_resume(request, resume_id) as resume:
-            form_class = self.form_classes["item"]
-            existing_items = self.data.get_data(resume).get("items", [])
-            item_id = request.POST.get("id", "")
-            stored_item = self.data.get_item_by_id(resume, item_id)
-            form = form_class(
-                request.POST,
-                request.FILES,
-                initial=copy.deepcopy(stored_item),
-                resume=resume,
-                existing_items=existing_items,
+            form = self.bind_item_form(
+                request, resume, self.get_change_item_post_url(resume.pk)
             )
-            set_edit_revision(
-                form, resume, self.plugin_name, "item:" + item_id, stored_item
-            )
-            form.post_url = self.get_change_item_post_url(resume.pk)
-            context = {"form": form}
             if valid_edit_form(form):
-                # try to find out whether we are updating an existing item or creating a new one
-                existing = True
-                item_id = form.cleaned_data.get("id", None)
-                if item_id is not None:
-                    item = self.data.get_item_by_id(resume, item_id)
-                    if item is None:
-                        existing = False
-                else:
-                    # no item_id -> new item
-                    existing = False
-                if existing:
-                    # update existing item
-                    item_id = form.cleaned_data["id"]
-                    resume = self.data.update(resume, form.cleaned_data)
-                else:
-                    # create new item
-                    data = form.cleaned_data
-                    item_id = data.get("id") or str(uuid4())
-                    data["id"] = item_id
-                    resume = self.data.create(resume, data)
-                    # weird hack to make the form look like it is for an existing item
-                    # if there's a better way to do this, please let me know FIXME
-                    form.data = form.data.copy()
-                    form.data["id"] = item_id
-                    if "position" in data:
-                        form.data["position"] = data["position"]
-                self.save_plugin_data(resume)
+                item = self.save_item(resume, form)
                 set_edit_revision(
                     form,
                     resume,
                     self.plugin_name,
-                    "item:" + item_id,
-                    self.data.get_item_by_id(resume, item_id),
+                    "item:" + item["id"],
+                    item,
                     refresh=True,
                 )
                 form.delete_url = self.get_delete_item_url(
-                    resume.id, item_id, item=self.data.get_item_by_id(resume, item_id)
+                    resume.pk, item["id"], item=item
                 )
-            return render(request, self.admin_item_change_form_template, context)
+            return render(request, self.admin_item_change_form_template, {"form": form})
 
     def post_flat_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to update flat data."""
-        form = None
-        try:
+        with discard_uploads_on_error() as saving:
             with self.locked_resume(request, resume_id) as resume:
-                form_class = self.form_classes["flat"]
-                plugin_data = self.data.get_data(resume)
-                form = form_class(
-                    request.POST, request.FILES, initial=plugin_data.get("flat", {})
+                form = self.build_flat_form(
+                    resume,
+                    self.data.get_data(resume),
+                    self.get_change_flat_post_url(resume.pk),
+                    submitted=request,
                 )
-                set_edit_revision(
-                    form, resume, self.plugin_name, "flat", plugin_data.get("flat", {})
-                )
-                form.post_url = self.get_change_flat_post_url(resume.pk)
-                context = {"form": form}
+                saving.append(form)
                 if valid_edit_form(form):
                     resume = self.data.update_flat(resume, form.cleaned_data)
                     self.save_plugin_data(resume)
@@ -1235,26 +1115,7 @@ class ListAdmin(LockedResumeMutationMixin):
                         self.data.get_data(resume).get("flat", {}),
                         refresh=True,
                     )
-                return render(request, self.admin_flat_form_template, context)
-        except Exception:
-            if isinstance(form, ImageFormMixin):
-                form.cleanup_new_image_uploads()
-            raise
-
-    def delete_item_view(
-        self, request: HttpRequest, resume_id: int, item_id: str
-    ) -> HttpResponse:
-        """Delete an item from the items list of this plugin."""
-        with self.locked_resume(request, resume_id) as resume:
-            item = self.data.get_item_by_id(resume, item_id)
-            if not item_delete_is_current(request, resume, self.plugin_name, item):
-                return HttpResponse(
-                    "This item changed since you opened it. Reload the page before deleting it.",
-                    status=409,
-                )
-            resume = self.data.delete(resume, {"id": item_id})
-            self.save_plugin_data(resume)
-        return HttpResponse(status=200)
+                return render(request, self.admin_flat_form_template, {"form": form})
 
     # urlpatterns
 
@@ -1294,7 +1155,7 @@ class ListAdmin(LockedResumeMutationMixin):
         return urls
 
 
-class ListInline(LockedResumeMutationMixin):
+class ListInline(InlineEditorMixin, ListEditorMixin):
     """
     This class contains the logic of the list plugin concerned with the inline editing
     of the plugin data on the website itself.
@@ -1368,174 +1229,82 @@ class ListInline(LockedResumeMutationMixin):
 
     # crud views
 
-    @staticmethod
-    def check_permissions(request: HttpRequest, resume: Resume) -> bool:
-        return resume.owner == request.user
-
-    def get_resume_or_error(self, request: HttpRequest, resume_id: int) -> Resume:
-        """Returns the resume or generates a 404 or 403 response."""
-        resume = get_object_or_404(Resume, id=resume_id)
-        if not self.check_permissions(request, resume):
-            raise PermissionDenied("Permission denied")
-        return resume
-
     def get_edit_flat_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Return a form to edit the flat data (not items) of this plugin."""
         resume = self.get_resume_or_error(request, resume_id)
-        plugin_data = self.data.get_data(resume)
-        flat_form_class = self.form_classes["flat"]
-        flat_form = flat_form_class(initial=plugin_data.get("flat", {}))
-        set_edit_revision(
-            flat_form, resume, self.plugin_name, "flat", plugin_data.get("flat", {})
-        )
-        flat_form.post_url = self.get_edit_flat_post_url(resume.pk)
+        post_url = self.get_edit_flat_post_url(resume.pk)
         context = {
-            "form": flat_form,
-            "edit_flat_post_url": self.get_edit_flat_post_url(resume.pk),
+            "form": self.build_flat_form(resume, self.data.get_data(resume), post_url),
+            "edit_flat_post_url": post_url,
         }
         return render(request, self.template_path(resume, "flat_form"), context=context)
 
     def post_edit_flat_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to update flat data."""
-        flat_form = None
-        try:
+        with discard_uploads_on_error() as saving:
             with self.locked_resume(request, resume_id) as resume:
-                flat_form_class = self.form_classes["flat"]
-                plugin_data = self.data.get_data(resume)
-                flat_form = flat_form_class(
-                    request.POST, request.FILES, initial=plugin_data.get("flat", {})
+                post_url = self.get_edit_flat_post_url(resume.pk)
+                form = self.build_flat_form(
+                    resume, self.data.get_data(resume), post_url, submitted=request
                 )
-                set_edit_revision(
-                    flat_form,
-                    resume,
-                    self.plugin_name,
-                    "flat",
-                    plugin_data.get("flat", {}),
-                )
+                saving.append(form)
                 context: dict[str, Any] = {}
-                if valid_edit_form(flat_form):
-                    resume = self.data.update_flat(resume, flat_form.cleaned_data)
-                    self.save_plugin_data(resume)
-                    plugin_data = self.data.get_data(resume)
-                    context["edit_flat_url"] = self.get_edit_flat_url(resume.pk)
-                    context = flat_form.set_context(plugin_data["flat"], context)
-                    context["show_edit_button"] = True
-                    return render(request, self.template_path(resume, "flat"), context)
-                else:
-                    context["form"] = flat_form
-                    context["edit_flat_post_url"] = self.get_edit_flat_post_url(
-                        resume.pk
-                    )
+                if not valid_edit_form(form):
+                    context["form"] = form
+                    context["edit_flat_post_url"] = post_url
                     return render(
                         request, self.template_path(resume, "flat_form"), context
                     )
-        except Exception:
-            if isinstance(flat_form, ImageFormMixin):
-                flat_form.cleanup_new_image_uploads()
-            raise
+                resume = self.data.update_flat(resume, form.cleaned_data)
+                self.save_plugin_data(resume)
+                context["edit_flat_url"] = self.get_edit_flat_url(resume.pk)
+                context = form.set_context(self.data.get_data(resume)["flat"], context)
+                context["show_edit_button"] = True
+                return render(request, self.template_path(resume, "flat"), context)
 
     def get_item_view(
         self, request: HttpRequest, resume_id: int, item_id=None
     ) -> HttpResponse:
         """Return a form to edit an item."""
         resume = self.get_resume_or_error(request, resume_id)
-        plugin_data = self.data.get_data(resume)
-        existing_items = plugin_data.get("items", [])
-        form_class = self.form_classes["item"]
         # get the item data if we are editing an existing item
-        initial = form_class.get_initial()
+        stored_item = None
         if item_id is not None:
-            for item in existing_items:
-                if item["id"] == item_id:
-                    initial = item
-        form = form_class(
-            initial=copy.deepcopy(initial), resume=resume, existing_items=existing_items
-        )
-        set_edit_revision(
-            form,
+            stored_item = self.data.get_item_by_id(resume, item_id)
+        form = self.build_item_form(
             resume,
-            self.plugin_name,
-            "item:" + form.item_id,
-            self.data.get_item_by_id(resume, form.item_id),
+            self.data.get_data(resume),
+            self.get_post_item_url(resume.pk),
+            initial=(
+                self.form_classes["item"].get_initial()
+                if stored_item is None
+                else stored_item
+            ),
+            stored_item=stored_item,
         )
-        form.post_url = self.get_post_item_url(resume.pk)
         context = {"form": form, "plugin_name": self.plugin_name}
         return render(request, self.template_path(resume, "item_form"), context=context)
 
     def post_item_view(self, request: HttpRequest, resume_id: int) -> HttpResponse:
         """Handle post requests to create or update a single item."""
         with self.locked_resume(request, resume_id) as resume:
-            form_class = self.form_classes["item"]
-            existing_items = self.data.get_data(resume).get("items", [])
-            item_id = request.POST.get("id", "")
-            stored_item = self.data.get_item_by_id(resume, item_id)
-            form = form_class(
-                request.POST,
-                request.FILES,
-                initial=copy.deepcopy(stored_item),
-                resume=resume,
-                existing_items=existing_items,
+            form = self.bind_item_form(
+                request, resume, self.get_post_item_url(resume.pk)
             )
-            set_edit_revision(
-                form, resume, self.plugin_name, "item:" + item_id, stored_item
-            )
-            form.post_url = self.get_post_item_url(resume.pk)
             context = {"form": form, "plugin_name": self.plugin_name}
-            if valid_edit_form(form):
-                # try to find out whether we are updating an existing item or creating a new one
-                existing = True
-                item_id = form.cleaned_data.get("id", None)
-                if item_id is not None:
-                    item = self.data.get_item_by_id(resume, item_id)
-                    if item is None:
-                        existing = False
-                else:
-                    # no item_id -> new item
-                    existing = False
-                if existing:
-                    # update existing item
-                    item_id = form.cleaned_data["id"]
-                    resume = self.data.update(resume, form.cleaned_data)
-                else:
-                    # create new item
-                    data = form.cleaned_data
-                    item_id = data.get("id") or str(uuid4())
-                    data["id"] = item_id
-                    resume = self.data.create(resume, data)
-                    # weird hack to make the form look like it is for an existing item
-                    # if there's a better way to do this, please let me know FIXME
-                    form.data = form.data.copy()
-                    form.data["id"] = item_id
-                self.save_plugin_data(resume)
-                item = self.data.get_item_by_id(resume, item_id)
-                # populate entry because it's used in the standard item template,
-                # and we are no longer rendering a form when the form was valid
-                context["edit_url"] = self.get_edit_item_url(resume.id, item_id)
-                context["delete_url"] = self.get_delete_item_url(
-                    resume.id, item_id, item=item
-                )
-                form.set_context(item, context)
-                context["show_edit_button"] = True
-                context["plugin_name"] = self.plugin_name  # for javascript
-                return render(request, self.template_path(resume, "item"), context)
-            else:
-                # form is invalid
+            if not valid_edit_form(form):
                 return render(request, self.template_path(resume, "item_form"), context)
-
-    def delete_item_view(
-        self, request: HttpRequest, resume_id: int, item_id: str
-    ) -> HttpResponse:
-        """Delete an item from the items list of this plugin."""
-        with self.locked_resume(request, resume_id) as resume:
-            item = self.data.get_item_by_id(resume, item_id)
-            if not item_delete_is_current(request, resume, self.plugin_name, item):
-                return HttpResponse(
-                    "This item changed since you opened it. Reload the page before deleting it.",
-                    status=409,
-                )
-            resume = self.data.delete(resume, {"id": item_id})
-            self.save_plugin_data(resume)
-        return HttpResponse(status=200)
+            item = self.save_item(resume, form)
+            # populate entry because it's used in the standard item template,
+            # and we are no longer rendering a form when the form was valid
+            context["edit_url"] = self.get_edit_item_url(resume.pk, item["id"])
+            context["delete_url"] = self.get_delete_item_url(
+                resume.pk, item["id"], item=item
+            )
+            form.set_context(item, context)
+            context["show_edit_button"] = True
+            context["plugin_name"] = self.plugin_name  # for javascript
+            return render(request, self.template_path(resume, "item"), context)
 
     # urlpatterns
     def get_urls(self) -> URLPatterns:
@@ -1577,7 +1346,7 @@ class ListInline(LockedResumeMutationMixin):
         return urls
 
 
-class ListPlugin:
+class ListPlugin(PluginMethodsMixin):
     """
     A plugin that displays a list of items. Simple crud operations are supported.
     Each item in the list is a json serializable dict and should have an "id" field.
@@ -1590,6 +1359,9 @@ class ListPlugin:
     capabilities: tuple[str, ...] = ()
     template_class: type[ThemedTemplates] = ListThemedTemplates
     data_class: type[ListData] = ListData
+    data: ListData
+    admin: ListAdmin
+    inline: ListInline
     sort_by_reverse_position: bool = True
     # Item fields rendered as link targets. Item data can come from JSON Resume
     # imports, which bypass the item form's URL validation, so these fields are
@@ -1692,35 +1464,7 @@ class ListPlugin:
         )
         return context
 
-    # plugin protocol methods
-
-    def get_admin_urls(self, admin_view: Callable) -> URLPatterns:
-        return self.admin.get_urls(admin_view)
-
-    def get_admin_link(self, resume_id: int | None) -> str:
-        if resume_id is None:
-            return ""
-        return self.admin.get_admin_link(resume_id)
-
-    def get_inline_urls(self) -> URLPatterns:
-        return self.inline.get_urls()
-
     @staticmethod
     def get_form_classes() -> dict[str, type[forms.Form]]:
         """Please implement this method."""
-        return {}
-
-    def get_data(self, resume: Resume) -> dict:
-        return self.data.get_data(resume)
-
-    def get_structured_data(self, resume: Resume) -> dict:
-        """Format-neutral, normalized facts for export. Default: no facts."""
-        return {}
-
-    def get_export_adapters(self) -> dict[str, "ExportAdapter"]:
-        """Map of format id -> export adapter. Default: none."""
-        return {}
-
-    def get_import_adapters(self) -> dict[str, "ImportAdapter"]:
-        """Map of format id -> import adapter. Default: none."""
         return {}

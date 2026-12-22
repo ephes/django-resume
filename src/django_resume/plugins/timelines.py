@@ -7,7 +7,7 @@ from .badges import BadgesField, display_badges, editor_badges_json
 
 from .base import (
     ListPlugin,
-    ListItemFormMixin,
+    PositionedItemFormMixin,
     ListInline,
     ListThemedTemplates,
     ThemedTemplates,
@@ -139,7 +139,7 @@ class TimelineThemedTemplates(ListThemedTemplates):
         return f"django_resume/plugins/timelines/{theme}/{template_name}"
 
 
-class TimelineItemForm(ListItemFormMixin, forms.Form):
+class TimelineItemForm(PositionedItemFormMixin, forms.Form):
     role = forms.CharField(widget=forms.TextInput())
     company_url = forms.URLField(
         widget=forms.URLInput(), required=False, assume_scheme="https"
@@ -159,7 +159,6 @@ class TimelineItemForm(ListItemFormMixin, forms.Form):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        self.set_initial_position()
         self.description_display_html = prepare_description(self)
 
     def badges_as_json(self) -> str:
@@ -192,31 +191,6 @@ class TimelineItemForm(ListItemFormMixin, forms.Form):
             "delete_url": context["delete_url"],
         }
         return context
-
-    @staticmethod
-    def get_max_position(items) -> int:
-        """Return the maximum position value from the existing items."""
-        positions = [item.get("position", 0) for item in items]
-        return max(positions) if positions else -1
-
-    def set_initial_position(self) -> None:
-        """Set the position to the next available position."""
-        if "position" not in self.initial:
-            self.initial["position"] = self.get_max_position(self.existing_items) + 1
-
-    def clean_position(self) -> int:
-        position = self.cleaned_data.get("position", 0) or 0
-        if position < 0:
-            raise forms.ValidationError("Position must be a positive integer.")
-        for item in self.existing_items:
-            if item["id"] == self.cleaned_data["id"]:
-                # updating the existing item, so we can skip checking its position
-                continue
-            if item.get("position") == position:
-                return self.resolve_taken_position(
-                    self.get_max_position(self.existing_items) + 1
-                )
-        return position
 
 
 class TimelineFlatForm(forms.Form):
