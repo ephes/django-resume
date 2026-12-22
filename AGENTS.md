@@ -65,6 +65,9 @@ CI (`.github/workflows/ci.yml`) is manual-only (`workflow_dispatch`).
 - Browser imports must bound actual reads before parsing/signing/creation.
 - Snapshot custom image-field inventories per form; preflight all uploads
   before storage and clean only files owned by the failed form.
+- Delete a replaced image only if the host enabled it, after the commit, under a
+  generated name and if no resume in any database names it any more.
+- Store uploads without metadata except orientation and colour profile.
 - Execution settings accept actual booleans only; never use truthiness.
 - New item forms keep their signed proposed identity on create. Item delete
   controls sign original stored data before adding display fields; compare

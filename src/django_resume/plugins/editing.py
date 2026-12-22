@@ -2,13 +2,14 @@
 
 Admin and inline editors of all plugins share these rules: who may edit, one
 locked row per change, a signed revision of the data a form was opened with,
-and no uploaded files left behind by a failed save.
+and no uploaded files left behind by a failed save or by a replaced image.
 """
 
 import hashlib
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
@@ -21,7 +22,7 @@ from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.html import format_html
 
-from ..images import ImageFormMixin
+from ..images import ImageFormMixin, delete_unused_images
 from ..models import Resume
 
 EDIT_REVISION_FIELD = "edit_revision"
@@ -138,12 +139,15 @@ class LockedResumeMutationMixin:
     def locked_form_save(
         self, request: HttpRequest, resume_id: int
     ) -> Iterator[tuple[Resume, list[forms.Form]]]:
-        """Lock the resume and delete new uploads of the listed forms on failure.
+        """Lock the resume and clean up the image files of the listed forms.
+
+        New uploads are deleted if the save fails, and the images they replace
+        or that were removed once it is committed.
 
         Add a form to the list before validating it, because that stores its
-        files. This covers a failing commit, but not an error raised after it,
-        for example by a host's ``on_commit`` callback: by then the stored
-        resume refers to the files.
+        files. Deleting new uploads covers a failing commit, but not an error
+        raised after it, for example by a host's ``on_commit`` callback: by then
+        the stored resume refers to the files.
         """
         submitted: list[forms.Form] = []
         committed = False
@@ -157,6 +161,18 @@ class LockedResumeMutationMixin:
                 # Registered before the save, so it runs before callbacks of it.
                 transaction.on_commit(mark_committed, using=resume._state.db)
                 yield resume, submitted
+                replaced = [
+                    filename
+                    for form in submitted
+                    if isinstance(form, ImageFormMixin)
+                    for filename in form.replaced_images
+                    if not form.errors
+                ]
+                if replaced:
+                    transaction.on_commit(
+                        partial(delete_unused_images, replaced),
+                        using=resume._state.db,
+                    )
         except Exception:
             for form in submitted:
                 if isinstance(form, ImageFormMixin) and not committed:

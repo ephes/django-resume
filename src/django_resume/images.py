@@ -1,5 +1,6 @@
 import io
 import logging
+import re
 import sys
 from hashlib import sha256
 import struct
@@ -12,9 +13,16 @@ from typing import IO, Any, cast
 from PIL import Image, ImageFile
 
 from django import forms
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import UploadedFile
+from django.db import connections
+from django.db.models import Q, TextField
+from django.db.models.functions import Cast
+
+from .image_metadata import remove_image_metadata
+from .models import Resume
 
 
 logger = logging.getLogger(__name__)
@@ -45,6 +53,16 @@ ALLOWED_IMAGE_FORMATS: dict[str, str] = {
     "webp": "webp",
 }
 
+# Off by default: another deployment, such as a staging copy, can use the same
+# storage, and its database is out of sight here.
+DELETE_REPLACED_IMAGES_SETTING = "DJANGO_RESUME_DELETE_REPLACED_IMAGES"
+
+# The names ``ImageFormMixin`` generates (``uuid.uuid4().hex``). Any other name in plugin data may belong
+# to the host project or come from an import, so such a file is never deleted.
+GENERATED_IMAGE_NAME = re.compile(
+    rf"uploads/[0-9a-f]{{12}}4[0-9a-f]{{3}}[89ab][0-9a-f]{{15}}\.(?:{'|'.join(ALLOWED_IMAGE_FORMATS.values())})"
+)
+
 IMAGE_UPLOAD_ACCEPT = "image/jpeg,image/png,image/gif,image/webp"
 
 
@@ -67,8 +85,9 @@ def validate_image_upload(upload: UploadedFile) -> tuple[bytes, str, int, int]:
 
     Both declared and actual sizes are checked; copying stops at the limit plus
     one byte. The client's filename and content type are ignored: the format is detected
-    from the file content. Returns the file content, the extension to store it
-    under, and the image width and height. Raises ``forms.ValidationError``
+    from the file content. Returns the content to store, which is the uploaded one
+    without metadata such as the GPS position, the extension to store it under,
+    and the image width and height. Raises ``forms.ValidationError``
     for files that are too large, not an allowed image format, incomplete or
     unreadable. All animation frames share the decoded-pixel work budget.
     """
@@ -113,6 +132,12 @@ def validate_image_upload(upload: UploadedFile) -> tuple[bytes, str, int, int]:
         _verify_complete_raster(data, image_format, width, height)
     finally:
         _IMAGE_DECODE_SLOT.release()
+    try:
+        data = remove_image_metadata(data, image_format)
+    except ValueError as error:
+        raise forms.ValidationError(
+            "Upload a valid image. The file could not be read as an image."
+        ) from error
     return data, ALLOWED_IMAGE_FORMATS[image_format], width, height
 
 
@@ -325,6 +350,53 @@ def get_image_dimensions_from_storage(path):
         raise UnknownImageFormat("Stored image metadata is unavailable") from exc
 
 
+def _log_cleanup_failure(filename: str, error: Exception) -> None:
+    logger.error(
+        "Image cleanup failed: object_id=%s exception_class=%s",
+        sha256(filename.encode()).hexdigest()[:16],
+        type(error).__name__[:80],
+    )
+
+
+def _is_used_by_a_resume(filename: str) -> bool:
+    """Look for ``filename`` anywhere in the stored data of all resumes."""
+    for alias in connections:
+        connection = connections[alias]
+        if Resume._meta.db_table not in connection.introspection.table_names():
+            continue
+        if not connection.get_autocommit():
+            # What is visible in an open transaction may still be rolled back.
+            return True
+        resumes = Resume.objects.using(alias).annotate(
+            plugin_text=Cast("plugin_data", TextField()),
+            integration_text=Cast("integration_data", TextField()),
+        )
+        if resumes.filter(
+            Q(plugin_text__contains=filename) | Q(integration_text__contains=filename)
+        ).exists():
+            return True
+    return False
+
+
+def delete_unused_images(filenames: Iterable[str]) -> None:
+    """Delete replaced or removed uploads that no resume refers to any more.
+
+    Does nothing unless ``DJANGO_RESUME_DELETE_REPLACED_IMAGES`` is ``True``. Call
+    this after the change is committed. The change is stored by then, so a failure
+    is logged and leaves the file behind instead of being raised.
+    """
+    if getattr(settings, DELETE_REPLACED_IMAGES_SETTING, False) is not True:
+        return
+    for filename in filenames:
+        if not GENERATED_IMAGE_NAME.fullmatch(filename):
+            continue
+        try:
+            if not _is_used_by_a_resume(filename):
+                default_storage.delete(filename)
+        except Exception as error:
+            _log_cleanup_failure(filename, error)
+
+
 class CustomFileObject:
     """
     A simple class to represent a file object with a name and a url.
@@ -346,7 +418,8 @@ class ImageFormMixin:
     associated clear field. If the clear field is checked, the image field
     will be cleared. If the image field is set to a new image, the old image
     will be cleared. If the image field is set to the same image, nothing
-    will happen.
+    will happen. ``replaced_images`` lists the names of the old images; pass
+    them to ``delete_unused_images`` once the change is committed.
 
     So you have to define three fields in the form:
         - image_field: The image file field
@@ -361,6 +434,7 @@ class ImageFormMixin:
     def __init__(self, *args, **kwargs) -> None:
         self.image_fields = tuple(self.image_fields)
         self.new_image_uploads: list[str] = []
+        self.replaced_images: list[str] = []
         self._validated_image_uploads: dict[str, tuple[bytes, str, int, int]] = {}
         super().__init__(*args, **kwargs)
         initial = cast(dict[str, Any], self.initial)  # type: ignore
@@ -418,6 +492,10 @@ class ImageFormMixin:
         if keep_current_image:
             cleaned_data[image_field] = image
 
+        previous_image = (self.initial or {}).get(image_field)  # type: ignore
+        if image_handled and isinstance(previous_image, str):
+            self.replaced_images.append(previous_image)
+
         del cleaned_data[clear_field]  # reset the clear image field
         return cleaned_data
 
@@ -457,11 +535,7 @@ class ImageFormMixin:
             try:
                 default_storage.delete(filename)
             except Exception as error:
-                logger.error(
-                    "Image cleanup failed: object_id=%s exception_class=%s",
-                    sha256(filename.encode()).hexdigest()[:16],
-                    type(error).__name__[:80],
-                )
+                _log_cleanup_failure(filename, error)
                 if first_error is None:
                     first_error = error
             else:

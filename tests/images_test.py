@@ -572,7 +572,8 @@ def test_actual_upload_size_boundary(in_memory_storage, extra):
         from django.core.files.storage import default_storage
 
         with default_storage.open(form.cleaned_data["avatar_img"]) as stored:
-            assert stored.read() == content
+            # The text chunk is metadata and is not stored.
+            assert stored.read() == header
         assert upload.consumed == 2  # validation and storage share admitted bytes
 
 

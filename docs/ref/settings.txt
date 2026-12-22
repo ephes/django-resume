@@ -28,6 +28,22 @@ Authentication also enforces fixed stored-policy work limits: 256 items,
 Oversized policies fail closed before comparisons or expiry parsing; these
 limits are independent of TTL and request/import limits.
 
+``DJANGO_RESUME_DELETE_REPLACED_IMAGES``
+========================================
+
+Default: ``False``
+
+Set this to ``True`` to delete the file of an uploaded image when the image is
+replaced or removed in an editor. Otherwise the file stays in storage, and anyone
+who knows its address can still open it. django-resume keeps files that a resume
+in its own databases still names, but it cannot see other deployments. If a
+staging site, development copy or other project with its own database uses the
+same storage, leave this off there: it would delete files that the main site
+still shows. The main site can enable it only if the others may lose images it no
+longer uses, for example because they are regularly replaced by a copy of it.
+Any value other than ``True`` leaves deletion off. See "Uploaded images and media"
+in the installation guide for the exact rules.
+
 ``DJANGO_RESUME_JSON_RESUME_THEME_DIR``
 =======================================
 
