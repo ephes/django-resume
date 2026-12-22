@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 from tests.editor_helpers import revision_data
 
 import pytest
@@ -290,3 +292,32 @@ def test_admin_list_page_reads_the_plugin_data_once(resume, rf, monkeypatch):
     request.user = resume.owner
     assert editor.get_change_view(request, resume.pk).status_code == 200
     assert len(reads) == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("side", ["admin", "inline"])
+def test_form_saves_use_an_overridden_locked_resume(resume, rf, side):
+    """Host projects may override it with the signature of 0.5.0."""
+    from django_resume.plugins import AboutPlugin
+
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    editor = getattr(AboutPlugin(), side)
+    locked = []
+
+    class LegacyOverride(type(editor)):
+        @contextmanager
+        def locked_resume(self, request, resume_id):
+            with super().locked_resume(request, resume_id) as row:
+                locked.append(row.pk)
+                yield row
+
+    editor.__class__ = LegacyOverride
+    data = {"title": "Synthetic", "text": "Synthetic"}
+    request = rf.post("/", revision_data(editor, resume, data))
+    request.user = resume.owner
+    assert editor.post_view(request, resume.pk).status_code == 200
+    assert locked == [resume.pk]
+    resume.refresh_from_db()
+    assert resume.plugin_data["about"]["title"] == "Synthetic"

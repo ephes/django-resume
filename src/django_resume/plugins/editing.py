@@ -129,18 +129,9 @@ class LockedResumeMutationMixin:
         return resume
 
     @contextmanager
-    def locked_resume(
-        self,
-        request: HttpRequest,
-        resume_id: int,
-        *,
-        on_commit: Callable[[], object] | None = None,
-    ) -> Iterator[Resume]:
-        """Lock the resume; ``on_commit`` runs before every callback of the host."""
+    def locked_resume(self, request: HttpRequest, resume_id: int) -> Iterator[Resume]:
         using = router.db_for_write(Resume, resume_id=resume_id)
         with transaction.atomic(using=using):
-            if on_commit is not None:
-                transaction.on_commit(on_commit, using=using)
             yield self.get_locked_resume_or_error(request, resume_id, using=using)
 
     @contextmanager
@@ -162,9 +153,9 @@ class LockedResumeMutationMixin:
             committed = True
 
         try:
-            with self.locked_resume(
-                request, resume_id, on_commit=mark_committed
-            ) as resume:
+            with self.locked_resume(request, resume_id) as resume:
+                # Registered before the save, so it runs before callbacks of it.
+                transaction.on_commit(mark_committed, using=resume._state.db)
                 yield resume, submitted
         except Exception:
             for form in submitted:

@@ -367,9 +367,8 @@ def test_failed_item_save_removes_its_new_upload(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("surface", ["admin", "inline"])
-@pytest.mark.parametrize("registered_in", ["check_permissions", "save_plugin_data"])
 def test_failing_commit_callback_keeps_the_committed_upload(
-    resume, rf, in_memory_storage, monkeypatch, surface, registered_in
+    resume, rf, in_memory_storage, monkeypatch, surface
 ):
     resume.owner.is_staff = True
     resume.owner.save()
@@ -386,16 +385,16 @@ def test_failing_commit_callback_keeps_the_committed_upload(
         )
     monkeypatch.setattr(base, "render", lambda *args, **kwargs: HttpResponse())
     monkeypatch.setattr(editor, "template_path", lambda *args: "", raising=False)
-    host_method = getattr(editor, registered_in)
+    save_plugin_data = editor.save_plugin_data
 
     def fail_after_commit():
         raise RuntimeError("callback failed")
 
-    def register_callback(*args):
+    def save(resume):
+        save_plugin_data(resume)
         transaction.on_commit(fail_after_commit)
-        return host_method(*args)
 
-    monkeypatch.setattr(editor, registered_in, register_callback)
+    monkeypatch.setattr(editor, "save_plugin_data", save)
     data = {
         "id": "",
         "name": "Synthetic",
