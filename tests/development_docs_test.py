@@ -108,7 +108,7 @@ def test_installation_distinguishes_minima_from_tested_environment():
     python_version = re.search(r'UV_PYTHON: "(.*?)"', workflow)[1]
     assert f"Python {python_version}" in installation
     lock = (ROOT / "uv.lock").read_text()
-    assert 'name = "django"\nversion = "6.0.8"' in lock
-    assert "Django 6.0.8" in installation
+    assert 'name = "django"\nversion = "6.0.11"' in lock
+    assert "Django 6.0.11" in installation
     assert ":doc:`../dev/develop`" in installation
     assert ":doc:`../guide/installation`" in development_guide()

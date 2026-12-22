@@ -9,7 +9,7 @@ installer minima, not a tested compatibility matrix or upper version limits.
 Django itself must also support the chosen Python version.
 
 The existing development/CI gates use Python 3.14; the current lock selects
-Django 6.0.8 for that interpreter. They do not exercise every combination
+Django 6.0.11 for that interpreter. They do not exercise every combination
 allowed by the metadata. See :doc:`../dev/develop` for the local validation
 commands and the lock's environment-specific dependency audit.
 

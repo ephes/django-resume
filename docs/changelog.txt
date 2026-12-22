@@ -27,6 +27,13 @@ Fixes
 * Encode non-ASCII characters in JSON Resume import URLs and redirects instead
   of failing with a server error. URLs that cannot be encoded are reported
   beside the URL field.
+* Update the development lockfiles to releases that fix known advisories:
+  Django 5.2.17 → 5.2.20 and 6.0.8 → 6.0.11, filelock 4.2.9 → 4.4.1,
+  vite 8.3.3 → 8.3.8 (with the rolldown and postcss versions it needs) and
+  ws 8.22.0 → 8.23.4. The lock entries for Python 3.10 keep Pillow 12.3.0 and
+  filelock 4.1.0, the last releases for that interpreter; their open
+  advisories are fixed only in releases that need Python 3.11. The package's
+  own requirements are unchanged.
 
 Documentation
 ^^^^^^^^^^^^^
@@ -36,7 +43,7 @@ Documentation
 * Replace the obsolete separate wheel/sdist build workaround with a combined
   build and explicit module, migration and template checks in both artifacts.
 * Distinguish Python/Django installer minima from the Python 3.14 and locked
-  Django 6.0.8 environment used by the existing checks.
+  Django 6.0.11 environment used by the existing checks.
 
 0.5.0 - 2026-12-01
 ------------------
