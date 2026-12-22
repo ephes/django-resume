@@ -79,6 +79,7 @@ LOSS_NOTES = {
     "skills entry 'Testing' category name is not imported",
 }
 PRESERVATION_NOTE = "stored source JSON Resume document for exact re-export while mapped projection and plugin data remain unchanged"
+UNIMPORTED_NOTE = "section(s) volunteer not imported into any plugin"
 IGNORED_ENVELOPE_NOTE = "did not store source JSON Resume document for exact re-export because meta.django_resume.plugin_data was ignored"
 RESTORED_PLUGINS = {
     "identity": {"name": "Private envelope name"},
@@ -199,10 +200,14 @@ def test_preview_creation_and_export_match_independent_loss_oracle(client, owner
             "restored plugin data from meta.django_resume.plugin_data",
             "accepted legacy meta.django_resume envelope without version as v1",
             PRESERVATION_NOTE,
+            UNIMPORTED_NOTE.replace("volunteer", "skills, volunteer"),
         }
         if restoring
         else LOSS_NOTES
-        | {PRESERVATION_NOTE if keeping_source else IGNORED_ENVELOPE_NOTE}
+        | {
+            UNIMPORTED_NOTE,
+            PRESERVATION_NOTE if keeping_source else IGNORED_ENVELOPE_NOTE,
+        }
     )
     assert plan.plugin_data == expected_plugins
     assert plan.unmapped_sections == (
@@ -606,7 +611,10 @@ def test_url_import_rejects_unsupported_action_before_fetch_or_write(
 def test_url_import_still_creates_in_one_step(client, owner, monkeypatch):
     monkeypatch.setattr(
         "django_resume.views.load_document_url",
-        lambda url: {"basics": {"name": "URL Una"}},
+        lambda url: {
+            "basics": {"name": "URL Una"},
+            "volunteer": [{"organization": "Synthetic Aid"}],
+        },
     )
 
     response = client.post(
@@ -619,6 +627,7 @@ def test_url_import_still_creates_in_one_step(client, owner, monkeypatch):
     )
 
     assert "Imported URL Una." in response.content.decode()
+    assert UNIMPORTED_NOTE in response.content.decode()
     assert Resume.objects.get().owner == owner
 
 

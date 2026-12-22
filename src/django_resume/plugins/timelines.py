@@ -88,9 +88,8 @@ class TimelineJsonResumeAdapter:
         work = get_pointer(document, "/work", []) or []
         items = []
         notes: list[str] = []
-        for position, entry in enumerate(
-            item for item in work if isinstance(item, dict)
-        ):
+        entries = [item for item in work if isinstance(item, dict)]
+        for index, entry in enumerate(entries):
             notes.extend(
                 unimported_item_fields(
                     f"work entry {entry.get('name') or '?'!r}",
@@ -100,7 +99,7 @@ class TimelineJsonResumeAdapter:
             )
             items.append(
                 {
-                    "id": f"json-resume-work-{position + 1}",
+                    "id": f"json-resume-work-{index + 1}",
                     "company_name": entry.get("name", ""),
                     "company_url": entry.get("url", ""),
                     "role": entry.get("position", ""),
@@ -111,7 +110,8 @@ class TimelineJsonResumeAdapter:
                     "start": entry.get("startDate", ""),
                     "end": entry.get("endDate", ""),
                     "badges": [],
-                    "position": position,
+                    # The page lists the highest position first.
+                    "position": len(entries) - 1 - index,
                 }
             )
         if not items:
@@ -213,9 +213,8 @@ class TimelineItemForm(ListItemFormMixin, forms.Form):
                 # updating the existing item, so we can skip checking its position
                 continue
             if item.get("position") == position:
-                max_position = self.get_max_position(self.existing_items)
-                raise forms.ValidationError(
-                    f"Position must be unique - take {max_position + 1} instead."
+                return self.resolve_taken_position(
+                    self.get_max_position(self.existing_items) + 1
                 )
         return position
 
@@ -291,7 +290,9 @@ class TimelineMixin:
                     "position": item.get("position", 0),
                 }
             )
-        work.sort(key=lambda entry: entry["position"])
+        work = list_plugin.items_ordered_by_position(
+            work, reverse=list_plugin.sort_by_reverse_position
+        )
         facts: dict = {"work": work}
         if notes:
             facts["badge_notes"] = notes

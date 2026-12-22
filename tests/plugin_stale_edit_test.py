@@ -7,8 +7,15 @@ from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from django_resume.models import Resume
+from django_resume.plugins.awards import AwardsPlugin
 from django_resume.plugins.education import EducationPlugin
 from django_resume.plugins.identity import IdentityPlugin
+from django_resume.plugins.languages import LanguagesPlugin
+from django_resume.plugins.projects import ProjectsPlugin
+from django_resume.plugins.timelines import (
+    EmployedTimelinePlugin,
+    FreelanceTimelinePlugin,
+)
 from tests.conftest import png_bytes
 
 
@@ -103,10 +110,10 @@ class RenderedForms(HTMLParser):
             controls[name] = attrs.get(
                 "value", "on" if kind in {"checkbox", "radio"} else ""
             )
+        elif self.current is not None and tag == "textarea":
+            self.current[1][attrs["name"]] = ""
         elif self.current is not None:
-            assert tag not in {"select", "textarea"}, (
-                "Extend fixture reader for this control"
-            )
+            assert tag != "select", "Extend fixture reader for this control"
 
     def handle_endtag(self, tag):
         if tag == "form":
@@ -425,3 +432,58 @@ def test_validation_error_html_keeps_revision_in_its_form(client, editor_resume,
             editor_resume.plugin_data["education"]["items"][0][field]
             == corrected[field]
         )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("place", ["inline", "admin"])
+@pytest.mark.parametrize(
+    "plugin_class,field",
+    [
+        (AwardsPlugin, "title"),
+        (EducationPlugin, "school_name"),
+        (EmployedTimelinePlugin, "company_name"),
+        (FreelanceTimelinePlugin, "company_name"),
+        (LanguagesPlugin, "name"),
+        (ProjectsPlugin, "title"),
+    ],
+)
+def test_two_open_add_forms_both_save(
+    client, editor_resume, plugin_class, field, place
+):
+    # Given two add forms opened before either of them is saved
+    plugin = plugin_class()
+    if place == "admin":
+        add_url = plugin.admin.get_item_add_form_url(editor_resume.pk)
+        post_url = plugin.admin.get_change_item_post_url(editor_resume.pk)
+    else:
+        add_url = plugin.inline.get_edit_item_url(editor_resume.pk)
+        post_url = plugin.inline.get_post_item_url(editor_resume.pk)
+    drafts = [loaded_data(client, add_url, post_url) for _ in range(2)]
+    before = len(plugin.get_data(editor_resume).get("items", []))
+    for draft, value in zip(drafts, ["First", "Second"]):
+        draft["role"] = "Synthetic role"
+        draft[field] = value
+        # Rich text and textarea controls do not carry their text in an input.
+        draft["description"] = "Synthetic"
+        draft["level"] = "50"
+        draft["badges"] = "[]"
+
+    # When both are saved
+    responses = [client.post(post_url, draft) for draft in drafts]
+
+    # Then both items exist at their own positions
+    assert [response.status_code for response in responses] == [200, 200]
+    editor_resume.refresh_from_db()
+    items = plugin.get_data(editor_resume)["items"]
+    assert [item[field] for item in items[before:]] == ["First", "Second"]
+    assert [item["position"] for item in items] == list(range(before + 2))
+    if place == "admin":
+        # The returned form edits the saved item, including its new position.
+        saved = rendered_data(responses[1], post_url)
+        assert saved["position"] == str(before + 1)
+        saved[field] = "Second again"
+        saved["description"] = "Synthetic"
+        client.post(post_url, saved)
+        editor_resume.refresh_from_db()
+        items = plugin.get_data(editor_resume)["items"]
+        assert [item[field] for item in items[before:]] == ["First", "Second again"]

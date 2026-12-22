@@ -72,9 +72,12 @@ def test_languages_forms_handle_mixed_legacy_positions(resume):
         form = submit("null", position)
         assert form.is_valid(), form.errors
         assert form.cleaned_data["position"] == int(position)
-    duplicate = submit("new", "4")
+    duplicate = submit("null", "4")
     assert not duplicate.is_valid()
     assert duplicate.errors["position"] == ["Position must be unique - take 5 instead."]
+    new = submit("new", "4")
+    assert new.is_valid(), new.errors
+    assert new.cleaned_data["position"] == 5
     own_position = submit("valid", "4")
     assert own_position.is_valid(), own_position.errors
     blank = submit("new", "")

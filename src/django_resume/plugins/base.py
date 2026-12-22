@@ -883,6 +883,19 @@ class ListItemFormMixin(forms.Form):
             initial["id"] = str(uuid4())
         return initial["id"]
 
+    def resolve_taken_position(self, next_position: int) -> int:
+        """
+        Return ``next_position`` for a new item, because several add forms can be
+        open with the same proposed position. Moving an existing item to the
+        position of another one stays an error.
+        """
+        item_id = self.cleaned_data.get("id")
+        if any(item["id"] == item_id for item in self.existing_items):
+            raise forms.ValidationError(
+                f"Position must be unique - take {next_position} instead."
+            )
+        return next_position
+
 
 class ListThemedTemplates(ThemedTemplates):
     """Handle Template paths for ListPlugin instances."""
@@ -1180,6 +1193,8 @@ class ListAdmin(LockedResumeMutationMixin):
                     # if there's a better way to do this, please let me know FIXME
                     form.data = form.data.copy()
                     form.data["id"] = item_id
+                    if "position" in data:
+                        form.data["position"] = data["position"]
                 self.save_plugin_data(resume)
                 set_edit_revision(
                     form,

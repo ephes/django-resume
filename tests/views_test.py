@@ -83,9 +83,11 @@ def test_get_resume_list_view(client, resume):
     detail_url = reverse("resume:detail", kwargs={"slug": resume.slug})
     cv_url = reverse("resume:cv", kwargs={"slug": resume.slug})
     permission_denied_url = reverse("resume:403", kwargs={"slug": resume.slug})
-    assert anchor_with_attrs(content, detail_url, 'hx-boost="true"')
-    assert anchor_with_attrs(content, cv_url, 'hx-boost="true"')
-    assert anchor_with_attrs(content, permission_denied_url, 'hx-boost="true"')
+    themes_url = reverse("resume:json-resume-themes", kwargs={"slug": resume.slug})
+    # Each page brings its own stylesheets, so the links load it completely.
+    for url in (detail_url, cv_url, permission_denied_url, themes_url):
+        assert f'href="{url}"' in content
+    assert "hx-boost" not in content
     assert reverse("resume:json-resume-import") in content
     assert 'hx-encoding="multipart/form-data"' in content
 

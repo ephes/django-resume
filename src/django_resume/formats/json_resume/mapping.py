@@ -23,7 +23,7 @@ def description_with_highlights(description: object, highlights: object) -> str:
     return "\n\n".join(parts)
 
 
-def _is_filled(value: object) -> bool:
+def is_filled(value: object) -> bool:
     if value is None:
         return False
     if isinstance(value, str):
@@ -46,7 +46,7 @@ def unimported_item_fields(
     dropped = sorted(
         key
         for key, value in entry.items()
-        if key not in consumed_keys and _is_filled(value)
+        if key not in consumed_keys and is_filled(value)
     )
     if not dropped:
         return []

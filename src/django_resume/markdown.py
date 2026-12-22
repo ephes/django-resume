@@ -84,30 +84,56 @@ def sanitize_html(text: str) -> str:
 
 # Keep raw "<" as a scan boundary, even for malformed quoted attributes.
 # Quoted values can contain ">" without ending the opening tag.
-DIV_OPEN_RE = re.compile(
-    r"""<div(?:[ \t\n\f\r](?:[^<>"']|"[^"<]*"|'[^'<]*')*)?>""",
+# The block names match PLAIN_BLOCKS in static/django_resume/js/edit.js.
+LINE_TAG_RE = re.compile(
+    r"""<(/?)(br|div|p|li|ul|ol|blockquote|pre|h[1-6]|section|article|header|footer)"""
+    r"""(?:[ \t\n\f\r](?:[^<>"']|"[^"<]*"|'[^'<]*')*)?/?>""",
     re.IGNORECASE,
 )
-BR_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
+HTML_WHITESPACE = " \t\n\f\r"
 
 
 def _replace_editor_tags(text: str) -> str:
-    """Keep structural line breaks and strip other tags in a bounded walk."""
-    pieces = []
+    """Keep structural line breaks and strip other tags in a bounded walk.
+
+    An opening ``div`` and a ``br`` break the line. Both edges of the other
+    blocks only separate the text around them.
+    """
+    pieces: list[str] = []
+    at_edge = False  # a block edge still needs a line break before more content
+
+    def add(content: str) -> None:
+        nonlocal at_edge
+        if at_edge and pieces and not pieces[-1].endswith("\n"):
+            pieces.append("\n")
+        at_edge = False
+        pieces.append(content)
+
     cursor = search = 0
     while (start := text.find("<", search)) != -1:
         end = text.find(">", start + 1)
         if end == -1:
             break
-        div = DIV_OPEN_RE.match(text, start)
-        search = div.end() if div else end + 1
+        tag = LINE_TAG_RE.match(text, start)
+        search = tag.end() if tag else end + 1
         if end == start + 1:  # <> was never a tag in the editor format.
             continue
-        pieces.append(text[cursor:start])
-        if div or BR_RE.fullmatch(text, start, search):
-            pieces.append("\n")
+        content = text[cursor:start]
         cursor = search
-    pieces.append(text[cursor:])
+        # A name with "/" is a closing tag.
+        name = f"{tag[1]}{tag[2]}".lower() if tag else ""
+        is_edge = bool(tag) and name.lstrip("/") not in ("br", "div")
+        # Formatting whitespace next to a block edge is not an extra line.
+        if content and not (
+            (at_edge or is_edge) and not content.strip(HTML_WHITESPACE)
+        ):
+            add(content)
+        if is_edge:
+            at_edge = True
+        elif name == "br" or (name == "div" and not at_edge):
+            add("\n")
+    if text[cursor:]:
+        add(text[cursor:])
     return "".join(pieces)
 
 

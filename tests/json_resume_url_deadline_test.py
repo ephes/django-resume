@@ -310,3 +310,112 @@ def test_body_oserror_is_not_treated_as_eof(monkeypatch):
     monkeypatch.setattr(importer, "_connection_for_url", lambda url: connection)
     with pytest.raises(importer.JsonResumeImportError, match="body transport failed"):
         importer.load_document_url("https://example.com/resume")
+
+
+class RecordedServer:
+    """Answer import requests from memory and keep what the client sent."""
+
+    def __init__(self, monkeypatch, *responses):
+        self.responses = list(responses)
+        self.hosts = []
+        self.requests = []
+        monkeypatch.setattr(importer.socket, "getaddrinfo", self.resolve)
+        monkeypatch.setattr(importer.socket, "create_connection", self.connect)
+        # The in-memory sockets are not TCP sockets.
+        monkeypatch.setattr(importer, "_set_tcp_no_delay", lambda sock: None)
+        self.writers = []
+
+    def resolve(self, host, port, **kwargs):
+        self.hosts.append(host)
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
+    def connect(self, address, timeout):
+        reader, writer = socket.socketpair()
+        writer.sendall(self.responses.pop(0))
+        self.writers.append(writer)
+        return reader
+
+    def close(self):
+        for writer in self.writers:
+            self.requests.append(writer.recv(65536).decode("ascii").splitlines())
+            writer.close()
+
+
+JSON_RESPONSE = (
+    b"HTTP/1.1 200 OK\r\nContent-Length: 26\r\n\r\n" + b'{"basics":{"name":"Jane"}}'
+)
+
+
+def test_url_with_non_ascii_characters_is_encoded(monkeypatch):
+    server = RecordedServer(monkeypatch, JSON_RESPONSE)
+    try:
+        document = importer.load_document_url(
+            "http://b\u00fccher.example/l\u00e4ufe/a%20b%C3%BC.json;v=1?q=\u00fc&x=1%26"
+        )
+    finally:
+        server.close()
+
+    assert document == {"basics": {"name": "Jane"}}
+    assert server.hosts == ["xn--bcher-kva.example"]
+    [request] = server.requests
+    assert request[0] == (
+        "GET /l%C3%A4ufe/a%20b%C3%BC.json;v=1?q=%C3%BC&x=1%26 HTTP/1.1"
+    )
+    assert "Host: xn--bcher-kva.example" in request
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["/l\u00e4ufe.json".encode(), b"/l%C3%A4ufe.json"],
+    ids=["raw", "encoded"],
+)
+def test_redirect_to_non_ascii_path_is_followed(monkeypatch, location):
+    redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
+    server = RecordedServer(monkeypatch, redirect, JSON_RESPONSE)
+    try:
+        document = importer.load_document_url("http://example.com/resume.json")
+    finally:
+        server.close()
+
+    assert document == {"basics": {"name": "Jane"}}
+    assert server.requests[1][0] == "GET /l%C3%A4ufe.json HTTP/1.1"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://" + "\u00fc" * 64 + ".example/resume.json",
+        "http://example..com/resume.json",
+        "http://example.com/\ud800.json",
+    ],
+    ids=["long-label", "empty-label", "surrogate"],
+)
+def test_url_that_cannot_be_encoded_is_a_form_error(url):
+    with pytest.raises(importer.JsonResumeImportError) as exc:
+        importer.load_document_url(url)
+    assert exc.value.field == "source_url"
+
+
+def test_redirect_to_international_host_is_followed(monkeypatch):
+    location = "http://b\u00fccher.example/l\u00e4ufe.json".encode()
+    redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
+    server = RecordedServer(monkeypatch, redirect, JSON_RESPONSE)
+    try:
+        importer.load_document_url("http://example.com/resume.json")
+    finally:
+        server.close()
+
+    assert server.hosts == ["example.com", "xn--bcher-kva.example"]
+    assert server.requests[1][0] == "GET /l%C3%A4ufe.json HTTP/1.1"
+
+
+def test_redirect_with_invalid_authority_is_a_form_error(monkeypatch):
+    location = "https://example.com\uff1a443/resume.json".encode()
+    redirect = b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
+    server = RecordedServer(monkeypatch, redirect)
+    try:
+        with pytest.raises(importer.JsonResumeImportError, match="authority") as exc:
+            importer.load_document_url("http://example.com/resume.json")
+    finally:
+        server.close()
+    assert exc.value.field == "source_url"

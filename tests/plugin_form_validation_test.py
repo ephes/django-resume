@@ -69,17 +69,22 @@ def test_item_form_treats_empty_position_as_zero(resume, form_class, item):
 
 
 @pytest.mark.parametrize("form_class, item", ITEM_FORMS)
-def test_item_form_rejects_empty_position_taken_by_another_item(
-    resume, form_class, item
-):
-    form = form_class(
-        data={**item, "id": "new", "position": ""},
-        resume=resume,
-        existing_items=[{"id": "other", "position": 0}],
-    )
+def test_empty_position_taken_by_another_item(resume, form_class, item):
+    existing_items = [{"id": "other", "position": 0}, {"id": "own", "position": 1}]
 
-    assert not form.is_valid()
-    assert "position" in form.errors
+    def submit(item_id):
+        return form_class(
+            data={**item, "id": item_id, "position": ""},
+            resume=resume,
+            existing_items=existing_items,
+        )
+
+    new = submit("new")
+    assert new.is_valid(), new.errors
+    assert new.cleaned_data["position"] == 2
+    existing = submit("own")
+    assert not existing.is_valid()
+    assert "position" in existing.errors
 
 
 @pytest.mark.django_db

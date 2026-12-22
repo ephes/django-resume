@@ -356,6 +356,104 @@ def test_timeline_import_maps_work_highlights_to_description_bullets():
     )
 
 
+def _work_document() -> dict:
+    return {
+        "basics": {"name": "Synthetic Person"},
+        "work": [{"name": name} for name in ("Newest", "Middle", "Oldest")],
+        "volunteer": [{"organization": "Synthetic Aid"}],
+    }
+
+
+def _shown_companies(resume) -> list[str]:
+    plugin = EmployedTimelinePlugin()
+    context = plugin.get_context(
+        None, plugin.get_data(resume), resume.pk, context={}, edit=False
+    )
+    return [entry["company_name"] for entry in context["ordered_entries"]]
+
+
+@pytest.mark.django_db
+def test_work_order_matches_the_page_on_import_and_export(user):
+    user.save()
+    names = ["Newest", "Middle", "Oldest"]
+    resume = import_resume_document(_work_document(), owner=user, slug="first").resume
+    assert _shown_companies(resume) == names
+
+    # An edit forces a new portable document instead of the stored source.
+    resume.plugin_data["about"] = {"title": "About", "text": "Edited"}
+    exported = export_resume(resume).document
+    assert [entry["name"] for entry in exported["work"]] == names
+
+    again = import_resume_document(
+        exported, owner=user, slug="again", restore_django_resume_data=False
+    ).resume
+    assert _shown_companies(again) == names
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("changed", [False, True])
+def test_unchanged_import_stored_with_ascending_work_order_replays(user, changed):
+    # Given a resume imported while work was stored and exported oldest first
+    user.save()
+    document = _work_document()
+    resume = import_resume_document(document, owner=user, slug="legacy").resume
+    state = resume.integration_data["json_resume"]
+    for plugin_data in (resume.plugin_data, state["source_plugin_data"]):
+        for position, item in enumerate(plugin_data["employed_timeline"]["items"]):
+            item["position"] = position
+    assert _shown_companies(resume) == ["Oldest", "Middle", "Newest"]
+    if changed:
+        resume.plugin_data["employed_timeline"]["items"][0]["position"] = 3
+
+    # Then an unchanged resume still exports its source with every section
+    exported = export_resume(resume).document
+    if changed:
+        assert "volunteer" not in exported
+        assert [item["name"] for item in exported["work"]] == [
+            "Newest",
+            "Oldest",
+            "Middle",
+        ]
+    else:
+        assert exported == document
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("restore", [True, False])
+def test_import_reports_sections_that_are_not_imported(user, restore):
+    user.save()
+    document = {
+        "basics": {"name": "Synthetic Person"},
+        "work": [{"name": "Example"}],
+        "skills": [{"name": "Testing", "keywords": ["pytest"]}],
+        "volunteer": [{"organization": "Synthetic Aid"}],
+        "certificates": [{"name": "Synthetic certificate"}],
+        "publications": [{"name": "Synthetic paper"}],
+        "interests": [],
+        "references": [{"name": "Synthetic reference"}],
+    }
+    if restore:
+        document["meta"] = {
+            "django_resume": {
+                "version": 1,
+                "plugin_data": {
+                    "identity": {"name": "Synthetic Person"},
+                    "freelance_timeline": {"items": []},
+                },
+            }
+        }
+
+    result = import_resume_document(document, owner=user, slug="sections")
+
+    [note] = [note for note in result.report.notes if "section(s)" in note]
+    lost = ["certificates", "publications", "references"]
+    if restore:
+        lost.append("skills")  # The envelope has no skills plugin data.
+    assert note == (
+        f"section(s) {', '.join([*lost, 'volunteer'])} not imported into any plugin"
+    )
+
+
 def test_projects_adapter_maps_items(resume):
     plugin = ProjectsPlugin()
     plugin.data.set_data(

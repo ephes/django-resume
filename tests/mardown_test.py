@@ -571,3 +571,36 @@ def test_editor_input_ceiling_counts_whitespace_before_stripping():
 )
 def test_empty_markdown_heading_keeps_the_next_source_line(marker, following, expected):
     assert markdown_to_html(f"{marker}\n{following}") == "<h1></h1>" + expected
+
+
+@pytest.mark.parametrize(
+    "pasted,stored",
+    [
+        (
+            "<p>First paragraph</p><p>Second paragraph</p><ul><li>one</li><li>two</li></ul>",
+            "First paragraph\nSecond paragraph\none\ntwo",
+        ),
+        (
+            '<p class="x" style="margin: 0">First</p>\n\n<ul>\n  <li>one</li>\n'
+            "  <li><p>two</p></li>\n</ul>\n<p>Last</p>\n",
+            "First\none\ntwo\nLast",
+        ),
+        (
+            "<h2>Heading</h2>Text<blockquote>Quote</blockquote>after",
+            "Heading\nText\nQuote\nafter",
+        ),
+        ("<div>Before<ol><li>one</li></ol></div>after", "Before\none\nafter"),
+        ("<p>One</p><p><br></p><p>Two</p>", "One\n\nTwo"),
+        ("<p>One</p><div>Two</div><P>Three</P>", "One\nTwo\nThree"),
+        ("<p>One<br></p><p>Two</p>", "One\nTwo"),
+        ("<p>One<br></p><div>Two</div>", "One\nTwo"),
+        ("<p>One</p><div><br></div><div>Two</div>", "One\n\nTwo"),
+        ('One<br class="x">Two<br />Three', "One\nTwo\nThree"),
+        ("<b>bold</b> <i>italic</i><pre>code</pre>", "bold italic\ncode"),
+        ("<p>a</p><param><link><picture>b</picture>", "a\nb"),
+    ],
+)
+def test_pasted_blocks_keep_their_line_breaks(pasted, stored):
+    text = textarea_input_to_markdown(pasted)
+    assert text == stored
+    assert textarea_input_to_markdown(markdown_to_textarea_input(text)) == stored

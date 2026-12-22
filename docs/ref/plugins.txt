@@ -185,7 +185,9 @@ Language item forms keep valid stored positions. Add forms and edits of items
 with a missing or malformed position suggest the next non-negative integer
 after the highest valid position, starting at zero when none exists. Submitted
 positions must be non-negative integers, with blank input treated as zero.
-Positions already used by another item with a valid position are rejected.
+A new item whose position is already used by another item with a valid position
+gets the next position after the highest one. Moving an existing item to a used
+position is rejected.
 
 Import adapters should add report notes for any standard JSON Resume fields they
 deliberately ignore or normalize. The bundled adapters list the item keys they

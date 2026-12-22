@@ -5,6 +5,29 @@ Changelog
 Unreleased
 ----------
 
+Fixes
+^^^^^
+* Keep the order of ``/work`` in JSON Resume imports and exports: the first
+  entry of the document is the first entry on the page, and exports list the
+  entries as the page shows them. Resumes imported by earlier versions are not
+  changed; they keep showing the oldest entry first. While such a resume is
+  unedited, it still exports its stored source document.
+* Keep paragraphs, list items, headings and other blocks of pasted HTML on
+  their own lines in rich text fields instead of joining their text. ``<br>``
+  tags with attributes count as line breaks too.
+* Name top-level JSON Resume sections that no plugin imports, such as
+  ``volunteer`` or ``certificates``, in the import report of URL imports and
+  ``import_json_resume``, not only in the file preview.
+* Save every open **Add** form of a list section. A new item whose proposed
+  position was taken in the meantime gets the next free position instead of a
+  form that returned without a visible error. Moving an existing item to a taken
+  position is still an error.
+* Load pages opened from the resume overview completely, so they use the
+  stylesheets of their own theme without a reload.
+* Encode non-ASCII characters in JSON Resume import URLs and redirects instead
+  of failing with a server error. URLs that cannot be encoded are reported
+  beside the URL field.
+
 Documentation
 ^^^^^^^^^^^^^
 * Correct contributor setup to sync dependencies before installing hooks with a

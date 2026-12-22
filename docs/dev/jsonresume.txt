@@ -1311,13 +1311,21 @@ JSON encoder fragments, preserving distinctions such as booleans versus
 integers and signed zero. A mismatch, a non-JSON value, a non-finite
 number or nesting beyond 64 containers causes export to regenerate the
 document from adapters and write the django-resume extension envelope.
+The projection comparison ignores the order of ``/work`` entries, because
+imports stored by version 0.5.0 and earlier projected them oldest first. The
+plugin data comparison still detects changed positions.
+Timelines show the highest ``position`` first, so the ``/work`` import numbers
+the entries downwards and the export sorts them the way the page does.
 The current portable ``/work`` import maps all entries into
 ``employed_timeline`` and reports that JSON Resume cannot recover the original
 freelance/employed timeline split.
 Portable import also reports currently unsupported standard fields such as
 additional education entries, unmapped profile networks, ``basics.url``, skill
 levels, location fields that do not fit the identity location name, nameless
-language entries, and defaulted section titles.
+language entries, and defaulted section titles. Filled top-level sections that
+no created plugin data came from are named in one note. When the private
+envelope is restored, that note names the sections that none of the restored
+plugins imports or exports.
 
 When an award title, education institution or project name is missing or blank,
 the import report identifies the row and the required editor field. The row
@@ -1723,7 +1731,10 @@ array, so wide extensions do not increase its auxiliary memory.
 Malformed URL authorities (including brackets, normalization and ports) raise
 ``JsonResumeImportError`` with ``field="source_url"`` and the bounded message
 "Invalid JSON Resume URL authority" before DNS or HTTP. Valid public IPv6 URLs
-retain DNS pinning and public-address checks.
+retain DNS pinning and public-address checks. The host name is converted with
+Python's ``idna`` codec before DNS, and non-ASCII characters and spaces in the
+path and query are percent-encoded; existing escapes stay as they are. A URL
+that cannot be encoded raises the same exception type and field.
 
 
 Cache file and directory admission

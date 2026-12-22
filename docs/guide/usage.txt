@@ -349,13 +349,19 @@ The import form creates a new resume owned by the current user from either an
 uploaded ``resume.json`` file or an HTTP(S) JSON Resume URL, plus a
 caller-supplied slug. Provide exactly one source. URL imports are limited to
 public-address ``http`` or ``https`` URLs and use the same input-size limit as
-file uploads. The optional name field overrides ``basics.name``; when neither
+file uploads. Non-ASCII characters in the URL are encoded before the request. The optional name field overrides ``basics.name``; when neither
 is present, django-resume uses the slug as the resume name.
 
 The browser import matches the management command's create-only behavior. It
 validates the incoming document against the pinned JSON Resume v1.0.0 schema,
 rejects duplicate JSON object keys, requires a globally unique slug, and reports
 mapped, restored, omitted, or lossy plugin data after a successful import.
+Top-level sections that no plugin imports, such as ``volunteer`` or
+``certificates``, are named in the report. An unchanged resume still re-exports
+its stored source document with these sections; an export after an edit does not
+contain them.
+``work`` entries keep their order: the first entry of the document is shown
+first, and exports list the entries in the order of the page.
 Empty-string dates such as ``"endDate": ""`` are treated as absent, profiles
 that only give a ``username`` get a link when the network makes it
 unambiguous, repeated skill keywords become one badge, and item fields without
@@ -421,7 +427,9 @@ Multi-line text fields (about, cover, project and timeline descriptions) are
 stored as literal text. The editor input format is an HTML fragment in which
 that text is entity-escaped and ``<br>`` marks a line break. When saving pasted
 or browser-generated HTML, opening ``div`` tags also mark line breaks, including
-tags with attributes. Saving removes the tags and then decodes entities once,
+tags with attributes. Paragraphs, list items, headings and the other block
+elements each start on a new line; list markers and other formatting are not
+kept. Saving removes the tags and then decodes entities once,
 so ampersands, angle brackets, nonbreaking spaces and markup-looking text such
 as a literal ``<br>`` survive unchanged saves and JSON Resume exports. Encoded
 markup is not parsed again during input cleaning; rendered Markdown still

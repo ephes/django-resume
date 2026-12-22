@@ -82,6 +82,29 @@ def _same_json(left: object, right: object) -> bool:
         return False
 
 
+def _same_projection(document: dict, stored: dict) -> bool:
+    """Compare adapter projections, ignoring the order of ``work`` entries.
+
+    Projections stored by earlier releases list work oldest first. A changed
+    order of the items themselves still shows in the stored plugin data.
+    """
+    if _same_json(document, stored):
+        return True
+    work, stored_work = document.get("work"), stored.get("work")
+    if not isinstance(work, list) or not isinstance(stored_work, list):
+        return False
+    if not (_is_json_snapshot(work) and _is_json_snapshot(stored_work)):
+        return False
+
+    def canonical(entry: object) -> str:
+        return json.dumps(entry, sort_keys=True)
+
+    return _same_json(
+        {**document, "work": sorted(work, key=canonical)},
+        {**stored, "work": sorted(stored_work, key=canonical)},
+    )
+
+
 def _source_document_for_unchanged_import(
     resume: Resume, document: dict
 ) -> dict | None:
@@ -98,11 +121,11 @@ def _source_document_for_unchanged_import(
         source_adapter_document, dict
     ):
         return None
-    if not _same_json(document, source_adapter_document):
-        return None
     if not isinstance(source_plugin_data, dict) or not _same_json(
         resume.plugin_data, source_plugin_data
     ):
+        return None
+    if not _same_projection(document, source_adapter_document):
         return None
     return deepcopy(source_document)
 

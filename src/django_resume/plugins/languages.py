@@ -84,9 +84,8 @@ class LanguagesItemForm(ListItemFormMixin, forms.Form):
             if item["id"] == self.cleaned_data["id"]:
                 continue
             if _stored_position(item.get("position")) == position:
-                max_position = self.get_max_position(self.existing_items)
-                raise forms.ValidationError(
-                    f"Position must be unique - take {max_position + 1} instead."
+                return self.resolve_taken_position(
+                    self.get_max_position(self.existing_items) + 1
                 )
         return position
 

@@ -8,6 +8,7 @@ import stat
 import ipaddress
 import socket
 import ssl
+import string
 import time
 from threading import Event, Timer
 from collections.abc import Iterator
@@ -15,7 +16,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, cast
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlsplit
 
 from django.contrib.auth import get_user_model
 from django.forms import CharField, Form
@@ -47,7 +48,7 @@ from .export import (
     SOURCE_DOCUMENT_META_KEYS,
     third_party_meta,
 )
-from .mapping import unimported_item_fields
+from .mapping import is_filled, unimported_item_fields
 from .validation import MAX_NESTING_DEPTH, drop_empty_dates, validate_document
 
 FORMAT_ID = "json_resume"
@@ -243,7 +244,7 @@ def _is_public_address(address: str) -> bool:
 
 def _validate_import_url(url: str) -> _ResolvedImportURL:
     try:
-        parsed = urlparse(url)
+        parsed = urlsplit(url)
         username, password = parsed.username, parsed.password
         hostname, port = parsed.hostname, parsed.port
     except ValueError as exc:
@@ -262,6 +263,17 @@ def _validate_import_url(url: str) -> _ResolvedImportURL:
         raise JsonResumeImportError(
             "JSON Resume URL must include a host", field="source_url"
         )
+    request_target = parsed.path or "/"
+    if parsed.query:
+        request_target = f"{request_target}?{parsed.query}"
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+        # Keep existing percent escapes and delimiters.
+        request_target = quote(request_target, safe=string.punctuation)
+    except UnicodeError as exc:
+        raise JsonResumeImportError(
+            "JSON Resume URL cannot be encoded", field="source_url"
+        ) from exc
     if port is None:
         port = 443 if parsed.scheme == "https" else 80
     try:
@@ -281,9 +293,6 @@ def _validate_import_url(url: str) -> _ResolvedImportURL:
                 "JSON Resume URL host must resolve to a public address",
                 field="source_url",
             )
-    request_target = parsed.path or "/"
-    if parsed.query:
-        request_target = f"{request_target}?{parsed.query}"
     host_header = hostname
     if ":" in host_header and not host_header.startswith("["):
         host_header = f"[{host_header}]"
@@ -418,7 +427,17 @@ def load_document_url(url: str) -> dict:
                         "Could not read JSON Resume URL: redirect without Location",
                         field="source_url",
                     )
-                current_url = urljoin(checked_url.url, location)
+                try:
+                    # http.client decodes header bytes as Latin-1.
+                    location = location.encode("iso-8859-1").decode("utf-8")
+                except UnicodeError:
+                    pass  # The next hop encodes it as it is.
+                try:
+                    current_url = urljoin(checked_url.url, location)
+                except ValueError as exc:
+                    raise JsonResumeImportError(
+                        "Invalid JSON Resume URL authority", field="source_url"
+                    ) from exc
                 continue
             if response.status >= 400:
                 raise JsonResumeImportError(
@@ -834,6 +853,23 @@ def _adapter_source_roots(registry, plugin_names: set[str]) -> set[str]:
     return roots
 
 
+def _restored_section_roots(registry, plugin_names: set[str]) -> set[str]:
+    """Top-level document keys whose facts the named restored plugins carry.
+
+    A plugin without an import adapter, such as the freelance timeline, still
+    covers the sections it exports.
+    """
+    roots = _adapter_source_roots(registry, plugin_names)
+    for plugin in registry.get_all_plugins():
+        get_adapters = getattr(plugin, "get_export_adapters", None)
+        if plugin.name in plugin_names and callable(get_adapters):
+            adapter = get_adapters().get(FORMAT_ID)
+            for path in getattr(adapter, "owned_paths", None) or ():
+                # Invalid declarations are reported when the adapters are resolved.
+                roots.add(path.removeprefix("/").split("/")[0])
+    return roots
+
+
 def _invalid_import(errors: list[str]) -> PreparedJsonResumeImport:
     return PreparedJsonResumeImport(
         plan=None, report=ImportReport(valid=False, validation_errors=errors)
@@ -935,6 +971,7 @@ def _prepare_resume_import(
         report = _report_restored_plugin_data(plugin_data)
         report.notes.append("restored plugin data from meta.django_resume.plugin_data")
         unmapped_sections = portable_sections
+        source_roots = _restored_section_roots(registry, set(plugin_data))
     else:
         plugin_data, report = _collect_adapter_plugin_data(document, registry)
         source_roots = _adapter_source_roots(registry, set(report.mapped_plugins))
@@ -942,6 +979,15 @@ def _prepare_resume_import(
             section for section in portable_sections if section not in source_roots
         ]
 
+    unimported_sections = [
+        section
+        for section in unmapped_sections
+        if section not in source_roots and is_filled(document[section])
+    ]
+    if unimported_sections:
+        report.notes.append(
+            f"section(s) {', '.join(unimported_sections)} not imported into any plugin"
+        )
     report.notes[:0] = normalization_notes + envelope_notes
     if report.validation_errors:
         report.valid = False
