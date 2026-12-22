@@ -1,3 +1,7 @@
+import os
+import shutil
+import subprocess
+import threading
 import json
 import json as _json
 import http.client
@@ -25,7 +29,11 @@ from django_resume.formats.json_resume.importer import (
     load_document_url,
     load_document,
 )
-from django_resume.formats.json_resume import themes as json_resume_themes
+from django_resume.formats.json_resume import (
+    theme_cache,
+    theme_process,
+    themes as json_resume_themes,
+)
 from django_resume.formats.json_resume.themes import (
     JsonResumeThemeError,
     RenderedTheme,
@@ -1619,7 +1627,7 @@ def test_install_theme_runs_npm_install_in_configured_cache(
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path / "themes"
     commands = []
 
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
 
     def fake_run(command, *, cwd, timeout):
         commands.append((command, cwd, timeout))
@@ -1627,7 +1635,7 @@ def test_install_theme_runs_npm_install_in_configured_cache(
 
         return fake_npm(command, cwd=cwd, timeout=timeout)
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
 
     install_theme("jsonresume-theme-even")
 
@@ -1649,7 +1657,7 @@ def test_install_catalog_theme_uses_pinned_package_version(
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path / "themes"
     commands = []
 
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
 
     def fake_run(command, *, cwd, timeout):
         commands.append(command)
@@ -1657,7 +1665,7 @@ def test_install_catalog_theme_uses_pinned_package_version(
 
         return fake_npm(command, cwd=cwd, timeout=timeout)
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
 
     entry = install_catalog_theme("even")
 
@@ -1675,7 +1683,7 @@ def test_install_uses_configured_exact_resumed_version(tmp_path, settings, monke
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path / "themes"
     settings.DJANGO_RESUME_JSON_RESUME_RESUMED_VERSION = "6.1.0"
     commands = []
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
 
     def fake_run(command, *, cwd, timeout):
         commands.append(command)
@@ -1683,7 +1691,7 @@ def test_install_uses_configured_exact_resumed_version(tmp_path, settings, monke
 
         return fake_npm(command, cwd=cwd, timeout=timeout)
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
 
     install_catalog_theme("even")
 
@@ -1697,10 +1705,10 @@ def test_install_rejects_unpinned_resumed_version(
 ):
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path / "themes"
     settings.DJANGO_RESUME_JSON_RESUME_RESUMED_VERSION = version
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(
-        json_resume_themes,
-        "_run_process",
+        theme_process,
+        "run_process",
         lambda *args, **kwargs: pytest.fail("npm must not run"),
     )
 
@@ -1713,7 +1721,7 @@ def test_install_catalog_themes_installs_enabled_entries_in_one_command(
 ):
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path / "themes"
     commands = []
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
 
     def fake_run(command, *, cwd, timeout):
         commands.append(command)
@@ -1721,7 +1729,7 @@ def test_install_catalog_themes_installs_enabled_entries_in_one_command(
 
         return fake_npm(command, cwd=cwd, timeout=timeout)
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
     out = StringIO()
 
     call_command("install_json_resume_catalog_themes", "even", "flat", stdout=out)
@@ -1755,8 +1763,8 @@ def test_install_catalog_themes_rejects_conflicting_enabled_pins(
 
     target = tmp_path / "themes"
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
-    monkeypatch.setattr(json_resume_themes.shutil, "which", lambda name: f"/bin/{name}")
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_npm)
+    monkeypatch.setattr(shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     installed = install_catalog_theme("even")
     marker = target / ".current"
     active = marker.read_text()
@@ -1771,8 +1779,8 @@ def test_install_catalog_themes_rejects_conflicting_enabled_pins(
         },
     ]
     monkeypatch.setattr(
-        json_resume_themes,
-        "_run_process",
+        theme_process,
+        "run_process",
         lambda *args, **kwargs: pytest.fail("npm must not run"),
     )
 
@@ -1804,7 +1812,7 @@ def _fake_installed_theme(target: Path, package: str, version: str) -> None:
     )
     bin_dir = target / "node_modules" / ".bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
-    json_resume_themes._resumed_bin(target).write_text("", encoding="utf-8")
+    theme_cache.resumed_bin(target).write_text("", encoding="utf-8")
     renderer_dir = target / "node_modules" / "resumed"
     renderer_dir.mkdir(exist_ok=True)
     (renderer_dir / "package.json").write_text(
@@ -1829,7 +1837,7 @@ def test_catalog_theme_installed_requires_pinned_version_and_resumed(
     )
     assert json_resume_themes.catalog_theme_installed(entry) is True
 
-    json_resume_themes._resumed_bin(target).unlink()
+    theme_cache.resumed_bin(target).unlink()
     assert json_resume_themes.catalog_theme_installed(entry) is False
 
 
@@ -1847,7 +1855,7 @@ def test_run_process_cleans_owned_process_on_interruption(
     process = Mock(stdout=BytesIO(), stderr=BytesIO())
     process.wait.return_value = 0
     monkeypatch.setattr(
-        json_resume_themes,
+        theme_process,
         "_wait_process_exit",
         Mock(side_effect=primary if failure_at == "wait" else None),
     )
@@ -1856,34 +1864,27 @@ def test_run_process_cleans_owned_process_on_interruption(
         thread.is_alive.return_value = False
     if failure_at == "second_thread_start":
         threads[1].start.side_effect = primary
-    monkeypatch.setattr(
-        json_resume_themes.subprocess, "Popen", Mock(return_value=process)
-    )
-    monkeypatch.setattr(
-        json_resume_themes.threading, "Thread", Mock(side_effect=threads)
-    )
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(threading, "Thread", Mock(side_effect=threads))
     terminate = Mock(side_effect=OSError("cleanup failed") if cleanup_fails else None)
-    monkeypatch.setattr(json_resume_themes, "_terminate_process_tree", terminate)
+    monkeypatch.setattr(theme_process, "_terminate_process_tree", terminate)
 
     with pytest.raises(type(primary)) as caught:
-        json_resume_themes._run_process(["synthetic-renderer"], cwd=tmp_path, timeout=5)
+        theme_process.run_process(["synthetic-renderer"], cwd=tmp_path, timeout=5)
 
     assert caught.value is primary
     terminate.assert_called_once_with(process)
     assert (
-        process.wait.call_args.kwargs["timeout"]
-        == json_resume_themes._READER_JOIN_TIMEOUT
+        process.wait.call_args.kwargs["timeout"] == theme_process._READER_JOIN_TIMEOUT
     )
     assert process.stdout.closed
     assert process.stderr.closed
-    threads[0].join.assert_called_once_with(
-        timeout=json_resume_themes._READER_JOIN_TIMEOUT
-    )
+    threads[0].join.assert_called_once_with(timeout=theme_process._READER_JOIN_TIMEOUT)
     if failure_at == "second_thread_start":
         threads[1].join.assert_not_called()
     else:
         threads[1].join.assert_called_once_with(
-            timeout=json_resume_themes._READER_JOIN_TIMEOUT
+            timeout=theme_process._READER_JOIN_TIMEOUT
         )
 
 
@@ -1891,7 +1892,7 @@ def test_run_process_rejects_oversized_child_output(settings):
     settings.DJANGO_RESUME_JSON_RESUME_PROCESS_OUTPUT_MAX_BYTES = 32
 
     with pytest.raises(JsonResumeThemeError, match="stdout exceeded maximum size"):
-        json_resume_themes._run_process(
+        theme_process.run_process(
             [
                 sys.executable,
                 "-c",
@@ -1906,7 +1907,7 @@ def test_run_process_timeout_kills_descendants_holding_output_pipes():
     started = time.perf_counter()
 
     with pytest.raises(JsonResumeThemeError, match="timed out"):
-        json_resume_themes._run_process(
+        theme_process.run_process(
             [
                 sys.executable,
                 "-c",
@@ -1946,9 +1947,9 @@ def test_render_theme_writes_portable_resume_and_returns_html(
         assert "Jane Dœ".encode("utf-8") in input_bytes
         written_resume.update(json.loads(input_bytes.decode("utf-8")))
         output_path.write_text("<html><body>Even Jane</body></html>", encoding="utf-8")
-        return json_resume_themes.subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
 
     rendered = render_theme(resume, "jsonresume-theme-even")
 
@@ -1994,9 +1995,9 @@ def test_render_theme_normalizes_document_for_brittle_theme_shapes(
         output_path = Path(command[command.index("--output") + 1])
         written_resume.update(json.loads(resume_path.read_text(encoding="utf-8")))
         output_path.write_text("<html><body>A11y Jane</body></html>", encoding="utf-8")
-        return json_resume_themes.subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
 
     render_theme(resume, "jsonresume-theme-a11y")
 
@@ -2501,7 +2502,7 @@ def test_render_json_resume_theme_output_contract(
             if output_kind == "oversized":
                 content = b"x" * 65
             output.write_bytes(content)
-        return json_resume_themes.subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
 
     def failing_lstat(path, *args, **kwargs):
         if path in output_paths:
@@ -2519,12 +2520,12 @@ def test_render_json_resume_theme_output_contract(
         faults.append("read")
         raise PermissionError("private renderer path and content")
 
-    monkeypatch.setattr(json_resume_themes, "_run_process", fake_run)
+    monkeypatch.setattr(theme_process, "run_process", fake_run)
     if output_kind == "stat_error":
         monkeypatch.setattr(Path, "lstat", failing_lstat)
         monkeypatch.setattr(Path, "stat", failing_stat)
     if output_kind == "read_error":
-        monkeypatch.setattr(json_resume_themes.os, "read", failing_read)
+        monkeypatch.setattr(os, "read", failing_read)
 
     response = client.get(
         reverse("django_resume:json-resume-rendered", kwargs={"slug": resume.slug})

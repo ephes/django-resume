@@ -66,6 +66,9 @@ Internal
 * Reading and fetching JSON Resume documents live in their own modules
   (``formats/json_resume/parsing.py`` and ``url_fetch.py``). The names stay
   importable from ``formats/json_resume/importer.py``.
+* The theme catalog, the theme cache, its file access and the process runner have
+  their own modules next to ``formats/json_resume/themes.py``. The public names
+  stay importable from there.
 
 0.5.0 - 2026-12-01
 ------------------

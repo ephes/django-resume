@@ -1,5 +1,6 @@
 """Cross-process tests use spawn on every platform and synthetic output."""
 
+import shutil
 import json
 import multiprocessing
 from pathlib import Path
@@ -9,9 +10,9 @@ import pytest
 
 
 def _seed_cache(target, renderer_version="7.0.0"):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache
 
-    binary = themes._resumed_bin(target)
+    binary = theme_cache.resumed_bin(target)
     binary.parent.mkdir(parents=True, exist_ok=True)
     binary.write_text("synthetic renderer")
     for package, version in [
@@ -30,11 +31,11 @@ def _cache_worker(
 
     django.setup()
     from django.conf import settings
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
     settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = lock_timeout
-    themes.shutil.which = lambda name: "synthetic-npm"
+    shutil.which = lambda name: "synthetic-npm"
     themes.export_resume = lambda resume: SimpleNamespace(
         document={"basics": {"name": "Synthetic"}},
         report=SimpleNamespace(valid=True, notes=()),
@@ -46,7 +47,7 @@ def _cache_worker(
         if action == "install":
             if fail:
                 raise themes.JsonResumeThemeError("synthetic install failure")
-            themes._resumed_bin(cwd).unlink()
+            theme_cache.resumed_bin(cwd).unlink()
             if not release.wait(5):
                 raise RuntimeError("test did not release install")
             _seed_cache(cwd)
@@ -54,7 +55,7 @@ def _cache_worker(
             Path(command[command.index("--output") + 1]).write_text("<p>complete</p>")
         return SimpleNamespace(returncode=0)
 
-    themes._run_process = run
+    theme_process.run_process = run
     attempted.set()
     try:
         if action == "install":
@@ -194,7 +195,7 @@ def test_invalid_cache_wait_is_theme_error(settings, configured):
 def test_inaccessible_cache_is_theme_error(
     tmp_path, settings, monkeypatch, failure_point, operation
 ):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, themes
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path
 
@@ -202,9 +203,9 @@ def test_inaccessible_cache_is_theme_error(
         raise PermissionError("synthetic denial")
 
     monkeypatch.setattr(
-        themes, "cache_dir" if failure_point == "directory" else "FileLock", denied
+        theme_cache, "cache_dir" if failure_point == "directory" else "FileLock", denied
     )
-    monkeypatch.setattr(themes.shutil, "which", lambda name: "synthetic-npm")
+    monkeypatch.setattr(shutil, "which", lambda name: "synthetic-npm")
     with pytest.raises(themes.JsonResumeThemeError, match="could not be accessed"):
         if operation == "install":
             themes.install_catalog_theme("even")

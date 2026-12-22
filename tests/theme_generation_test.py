@@ -1,5 +1,8 @@
 """Install failures must never mutate the renderer's active generation."""
 
+import os
+import shutil
+import time
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,7 +13,7 @@ import pytest
 
 
 def seed(target, versions=None):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache
 
     versions = versions or {"resumed": "7.0.0", "jsonresume-theme-even": "0.26.1"}
     target.mkdir(parents=True, exist_ok=True)
@@ -19,7 +22,7 @@ def seed(target, versions=None):
         directory = target / "node_modules" / package
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "package.json").write_text(json.dumps({"version": version}))
-    binary = themes._resumed_bin(target)
+    binary = theme_cache.resumed_bin(target)
     binary.parent.mkdir(parents=True, exist_ok=True)
     binary.write_text("complete")
 
@@ -45,7 +48,7 @@ def cache(tmp_path, settings, monkeypatch):
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = tmp_path
     seed(tmp_path)
-    monkeypatch.setattr(themes.shutil, "which", lambda name: "synthetic-npm")
+    monkeypatch.setattr(shutil, "which", lambda name: "synthetic-npm")
     monkeypatch.setattr(
         themes,
         "export_resume",
@@ -58,19 +61,20 @@ def cache(tmp_path, settings, monkeypatch):
 
 
 def assert_renders(monkeypatch, expected="complete"):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
     def render(command, *, cwd, timeout, file_size_limit):
         assert (
-            themes._installed_package_version(cwd, "jsonresume-theme-even") == "0.26.1"
+            theme_cache._installed_package_version(cwd, "jsonresume-theme-even")
+            == "0.26.1"
         )
-        assert themes._installed_package_version(cwd, "resumed") == "7.0.0"
+        assert theme_cache._installed_package_version(cwd, "resumed") == "7.0.0"
         Path(command[command.index("--output") + 1]).write_text(
-            themes._resumed_bin(cwd).read_text()
+            theme_cache.resumed_bin(cwd).read_text()
         )
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(theme_process, "run_process", render)
     assert themes.render_catalog_theme(SimpleNamespace(), "even").html == expected
 
 
@@ -78,7 +82,7 @@ def assert_renders(monkeypatch, expected="complete"):
 def test_install_can_run_during_export_but_not_during_render(
     cache, settings, monkeypatch, catalog
 ):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
     settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = 0.2
     exporting, finish_export = Event(), Event()
@@ -102,7 +106,7 @@ def test_install_can_run_during_export_but_not_during_render(
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(themes, "export_resume", export)
-    monkeypatch.setattr(themes, "_run_process", run)
+    monkeypatch.setattr(theme_process, "run_process", run)
     render = themes.render_catalog_theme if catalog else themes.render_theme
     name = "even" if catalog else "jsonresume-theme-even"
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -110,13 +114,13 @@ def test_install_can_run_during_export_but_not_during_render(
         try:
             assert exporting.wait(5)
             themes.install_catalog_theme("even")
-            generation = themes._active_generation(cache)
+            generation = theme_cache._active_generation(cache)
             assert generation != cache
             finish_export.set()
             assert rendering.wait(5)
             with pytest.raises(themes.JsonResumeThemeError, match="cache is busy"):
                 themes.install_catalog_theme("even")
-            assert themes._active_generation(cache) == generation
+            assert theme_cache._active_generation(cache) == generation
         finally:
             finish_export.set()
             finish_render.set()
@@ -124,21 +128,21 @@ def test_install_can_run_during_export_but_not_during_render(
 
     assert render_targets == [generation]
     themes.install_catalog_theme("even")
-    assert themes._active_generation(cache) != generation
+    assert theme_cache._active_generation(cache) != generation
 
 
 @pytest.mark.parametrize(
     "failure", ["exit", "interrupt", "incomplete", "lost_existing"]
 )
 def test_failed_generation_keeps_working_renderer(cache, monkeypatch, failure):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
     def broken(command, *, cwd, timeout):
-        themes._resumed_bin(cwd).write_text("broken")
+        theme_cache.resumed_bin(cwd).write_text("broken")
         if failure == "interrupt":
             raise KeyboardInterrupt
         if failure == "incomplete":
-            themes._resumed_bin(cwd).unlink()
+            theme_cache.resumed_bin(cwd).unlink()
             return SimpleNamespace(returncode=0)
         if failure == "lost_existing":
             fake_npm(command, cwd=cwd, timeout=timeout)
@@ -146,7 +150,7 @@ def test_failed_generation_keeps_working_renderer(cache, monkeypatch, failure):
             return SimpleNamespace(returncode=0)
         return SimpleNamespace(returncode=1, stderr="synthetic failure", stdout="")
 
-    monkeypatch.setattr(themes, "_run_process", broken)
+    monkeypatch.setattr(theme_process, "run_process", broken)
     with pytest.raises(
         KeyboardInterrupt if failure == "interrupt" else themes.JsonResumeThemeError
     ):
@@ -155,22 +159,22 @@ def test_failed_generation_keeps_working_renderer(cache, monkeypatch, failure):
 
 
 def test_successful_generation_is_complete_and_preserves_old_theme(cache, monkeypatch):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
     prefixes = []
 
     def install(command, *, cwd, timeout):
         prefixes.append(cwd)
         result = fake_npm(command, cwd=cwd, timeout=timeout)
-        themes._resumed_bin(cwd).write_text("new complete")
+        theme_cache.resumed_bin(cwd).write_text("new complete")
         return result
 
-    monkeypatch.setattr(themes, "_run_process", install)
+    monkeypatch.setattr(theme_process, "run_process", install)
     themes.install_catalog_theme("flat")
     assert prefixes[0] != cache
     assert themes.catalog_theme_installed(themes.catalog_theme("flat"))
     assert_renders(monkeypatch, "new complete")
-    monkeypatch.setattr(themes, "_run_process", install)
+    monkeypatch.setattr(theme_process, "run_process", install)
     themes.install_catalog_theme("flat")
     assert not prefixes[0].exists()  # no renderer owns it outside the shared lock
     assert_renders(monkeypatch, "new complete")
@@ -180,12 +184,13 @@ def _crash_installer(target, barrier, reached, unsafe):
     import django
 
     django.setup()
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from django.conf import settings
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
     root = Path(target)
-    themes.shutil.which = lambda name: "synthetic-npm"
+    shutil.which = lambda name: "synthetic-npm"
 
     def stop(phase):
         if phase == barrier:
@@ -197,16 +202,16 @@ def _crash_installer(target, barrier, reached, unsafe):
                 time.sleep(0.1)
 
     def install(command, *, cwd, timeout):
-        themes._resumed_bin(cwd).write_text("partial")
+        theme_cache.resumed_bin(cwd).write_text("partial")
         stop("creation")
         fake_npm(command, cwd=cwd, timeout=timeout)
-        themes._resumed_bin(cwd).write_text("new")
+        theme_cache.resumed_bin(cwd).write_text("new")
         (cwd / "node_modules/jsonresume-theme-even/revision").write_text("new")
         return SimpleNamespace(returncode=0)
 
-    themes._run_process = install
-    verify = themes._verify_generation
-    replace = themes.os.replace
+    theme_process.run_process = install
+    verify = theme_cache._verify_generation
+    replace = os.replace
 
     def verify_at_barrier(*args):
         verify(*args)
@@ -217,11 +222,11 @@ def _crash_installer(target, barrier, reached, unsafe):
         replace(source, destination)
         stop("published")
 
-    themes._verify_generation = verify_at_barrier
-    themes.os.replace = replace_at_barrier
+    theme_cache._verify_generation = verify_at_barrier
+    os.replace = replace_at_barrier
     if unsafe:
         # Counterfactual: the former implementation ran npm in the live cache.
-        with themes._theme_cache_lock():
+        with theme_cache.theme_cache_lock():
             install(
                 ["--save-exact", "resumed@7.0.0", "jsonresume-theme-flat@0.3.7"],
                 cwd=root,
@@ -235,7 +240,8 @@ def _restart_renderer(target, result):
     import django
 
     django.setup()
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from django.conf import settings
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
@@ -247,17 +253,18 @@ def _restart_renderer(target, result):
 
     def render(command, *, cwd, timeout, file_size_limit):
         assert "--output" in command, "ordinary rendering must never install"
-        renderer = themes._resumed_bin(cwd).read_text()
+        renderer = theme_cache.resumed_bin(cwd).read_text()
         revision = (cwd / "node_modules/jsonresume-theme-even/revision").read_text()
         assert renderer == revision, "mixed or incomplete generation"
-        assert themes._installed_package_version(cwd, "resumed") == "7.0.0"
+        assert theme_cache._installed_package_version(cwd, "resumed") == "7.0.0"
         assert (
-            themes._installed_package_version(cwd, "jsonresume-theme-even") == "0.26.1"
+            theme_cache._installed_package_version(cwd, "jsonresume-theme-even")
+            == "0.26.1"
         )
         Path(command[command.index("--output") + 1]).write_text(renderer)
         return SimpleNamespace(returncode=0)
 
-    themes._run_process = render
+    theme_process.run_process = render
     try:
         result.put(themes.render_catalog_theme(SimpleNamespace(), "even").html)
     except Exception as exc:
@@ -265,11 +272,12 @@ def _restart_renderer(target, result):
 
 
 def crash_and_restart(cache, barrier, unsafe=False):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache
+
     import multiprocessing
 
     ctx = multiprocessing.get_context("spawn")
-    themes._resumed_bin(cache).write_text("old")
+    theme_cache.resumed_bin(cache).write_text("old")
     (cache / "node_modules/jsonresume-theme-even/revision").write_text("old")
     reached = ctx.Event()
     installer = ctx.Process(
@@ -315,12 +323,12 @@ def test_crash_oracle_detects_former_in_place_mutation(cache):
 def test_relative_cache_path_retains_published_generation(
     tmp_path, settings, monkeypatch
 ):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_process, themes
 
     monkeypatch.chdir(tmp_path)
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = "relative-cache"
-    monkeypatch.setattr(themes.shutil, "which", lambda name: "synthetic-npm")
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(shutil, "which", lambda name: "synthetic-npm")
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
     themes.install_catalog_theme("flat")
     assert themes.catalog_theme_installed(themes.catalog_theme("even"))
@@ -331,26 +339,27 @@ def test_relative_cache_path_retains_published_generation(
 def test_copy_envelope_refuses_before_npm_and_keeps_current(
     cache, monkeypatch, oversized
 ):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from unittest.mock import Mock
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     marker = (cache / ".current").read_bytes()
     if oversized == "entries":
-        monkeypatch.setattr(themes, "_COPY_MAX_ENTRIES", 1, raising=False)
+        monkeypatch.setattr(theme_cache, "_COPY_MAX_ENTRIES", 1, raising=False)
     elif oversized == "bytes":
-        monkeypatch.setattr(themes, "_COPY_MAX_BYTES", 1, raising=False)
+        monkeypatch.setattr(theme_cache, "_COPY_MAX_BYTES", 1, raising=False)
     elif oversized == "depth":
         nested = previous / "node_modules"
         for _ in range(66):
             nested /= "deep"
             nested.mkdir()
     else:
-        monkeypatch.setattr(themes, "_COPY_TIMEOUT", 0.000000001, raising=False)
+        monkeypatch.setattr(theme_cache, "_COPY_TIMEOUT", 0.000000001, raising=False)
     npm = Mock(side_effect=fake_npm)
-    monkeypatch.setattr(themes, "_run_process", npm)
+    monkeypatch.setattr(theme_process, "run_process", npm)
     with pytest.raises(themes.JsonResumeThemeError, match="copy budget"):
         themes.install_catalog_theme("flat")
     npm.assert_not_called()
@@ -360,30 +369,31 @@ def test_copy_envelope_refuses_before_npm_and_keeps_current(
 
 
 def test_copy_running_deadline_keeps_last_generation(cache, monkeypatch):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from unittest.mock import Mock
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     clock = [0.0]
-    monkeypatch.setattr(themes.time, "monotonic", lambda: clock[0])
-    original_read = themes.os.read
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    original_read = os.read
 
     def delayed_read(fd, size):
         chunk = original_read(fd, size)
         # Metadata reads are small; force expiry during the bounded copy loop.
-        if themes.os.fstat(fd).st_ino == themes._resumed_bin(previous).stat().st_ino:
+        if os.fstat(fd).st_ino == theme_cache.resumed_bin(previous).stat().st_ino:
             clock[0] = 1000
         return chunk
 
-    monkeypatch.setattr(themes.os, "read", delayed_read)
+    monkeypatch.setattr(os, "read", delayed_read)
     npm = Mock(side_effect=fake_npm)
-    monkeypatch.setattr(themes, "_run_process", npm)
+    monkeypatch.setattr(theme_process, "run_process", npm)
     with pytest.raises(themes.JsonResumeThemeError, match="copy budget"):
         themes.install_catalog_theme("flat")
     npm.assert_not_called()
-    assert themes._active_generation(cache) == previous
+    assert theme_cache._active_generation(cache) == previous
     assert list(cache.glob("generation-*")) == [previous]
     assert_renders(monkeypatch)
 
@@ -395,11 +405,11 @@ def test_durable_publication_failure_keeps_recoverable_generations(
     cache, monkeypatch, failure
 ):
     import os
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     original_fsync = os.fsync
     hit = []
 
@@ -407,7 +417,7 @@ def test_durable_publication_failure_keeps_recoverable_generations(
         info = os.fstat(fd)
         pointer = cache / ".current-next"
         pointer_inode = pointer.stat().st_ino if pointer.exists() else None
-        current = themes._active_generation(cache)
+        current = theme_cache._active_generation(cache)
         is_root = info.st_ino == cache.stat().st_ino
         should_fail = (
             (failure == "generation" and not is_root and info.st_ino != pointer_inode)
@@ -425,12 +435,12 @@ def test_durable_publication_failure_keeps_recoverable_generations(
         themes.install_catalog_theme("flat")
     assert hit == [True]
     assert previous.is_dir()
-    current = themes._active_generation(cache)
+    current = theme_cache._active_generation(cache)
     if failure == "root_after":
         assert "durability is uncertain" in str(error.value)
         assert current != previous
         assert len(list(cache.glob("generation-*"))) == 2
-        themes._verify_generation(current, {"jsonresume-theme-flat": "0.3.7"})
+        theme_cache._verify_generation(current, {"jsonresume-theme-flat": "0.3.7"})
     else:
         assert current == previous
         assert list(cache.glob("generation-*")) == [previous]
@@ -442,16 +452,16 @@ def test_publication_syncs_files_directories_pointer_before_retirement(
 ):
     import os
     import stat
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     events = []
     original_fsync, original_replace, original_rmtree = (
         os.fsync,
         os.replace,
-        themes.shutil.rmtree,
+        shutil.rmtree,
     )
 
     def fsync(fd):
@@ -474,50 +484,51 @@ def test_publication_syncs_files_directories_pointer_before_retirement(
 
     monkeypatch.setattr(os, "fsync", fsync)
     monkeypatch.setattr(os, "replace", replace)
-    monkeypatch.setattr(themes.shutil, "rmtree", retire)
+    monkeypatch.setattr(shutil, "rmtree", retire)
     themes.install_catalog_theme("flat")
     assert not previous.exists()
     assert any(kind == "file" for kind, inode in events)
 
 
 def test_copy_byte_budget_accounts_growth_after_preflight(cache, monkeypatch):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from unittest.mock import Mock
 
     source = cache / "node_modules" / "growing"
     source.write_bytes(b"x")
     inode = source.stat().st_ino
-    original_open = themes.os.open
+    original_open = os.open
     grown = []
 
     def open_growing(path, flags, *args, **kwargs):
         fd = original_open(path, flags, *args, **kwargs)
-        if themes.os.fstat(fd).st_ino == inode and not grown:
+        if os.fstat(fd).st_ino == inode and not grown:
             grown.append(True)
             source.write_bytes(b"x" * 2048)
         return fd
 
-    monkeypatch.setattr(themes, "_COPY_MAX_BYTES", 1024)
-    monkeypatch.setattr(themes.os, "open", open_growing)
+    monkeypatch.setattr(theme_cache, "_COPY_MAX_BYTES", 1024)
+    monkeypatch.setattr(os, "open", open_growing)
     npm = Mock(side_effect=fake_npm)
-    monkeypatch.setattr(themes, "_run_process", npm)
+    monkeypatch.setattr(theme_process, "run_process", npm)
     with pytest.raises(themes.JsonResumeThemeError, match="copy budget"):
         themes.install_catalog_theme("flat")
     assert grown == [True]
     npm.assert_not_called()
-    assert themes._active_generation(cache) == cache
+    assert theme_cache._active_generation(cache) == cache
     assert not list(cache.glob("generation-*"))
 
 
 def test_unreadable_generation_directory_fails_publication_closed(cache, monkeypatch):
     import os
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     syncing = []
-    original_sync, original_scandir = themes._sync_generation, os.scandir
+    original_sync, original_scandir = theme_cache._sync_generation, os.scandir
 
     def sync(target):
         syncing.append(True)
@@ -530,47 +541,48 @@ def test_unreadable_generation_directory_fails_publication_closed(cache, monkeyp
             raise PermissionError("synthetic unreadable directory")
         return original_scandir(path)
 
-    monkeypatch.setattr(themes, "_sync_generation", sync)
+    monkeypatch.setattr(theme_cache, "_sync_generation", sync)
     monkeypatch.setattr(os, "scandir", scandir)
     with pytest.raises(themes.JsonResumeThemeError, match="staging/publication"):
         themes.install_catalog_theme("flat")
     monkeypatch.setattr(os, "scandir", original_scandir)
     assert syncing == [True]
-    assert themes._active_generation(cache) == previous
+    assert theme_cache._active_generation(cache) == previous
     assert list(cache.glob("generation-*")) == [previous]
     assert_renders(monkeypatch)
 
 
 def test_in_place_payload_edit_during_copy_preserves_current(cache, monkeypatch):
-    from django_resume.formats.json_resume import themes
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
+
     from unittest.mock import Mock
 
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     marker = (cache / ".current").read_bytes()
     payload = previous / "node_modules/jsonresume-theme-even/payload.js"
     payload.write_bytes(b"a" * 131072)
     source_info = payload.stat()
-    read = themes.os.read
+    read = os.read
     edited = False
 
     def edit_after_read(fd, size):
         nonlocal edited
         chunk = read(fd, size)
-        if chunk and not edited and themes.os.fstat(fd).st_ino == source_info.st_ino:
+        if chunk and not edited and os.fstat(fd).st_ino == source_info.st_ino:
             with payload.open("r+b") as output:
                 output.write(b"b" * source_info.st_size)
             # Preserve the length and force a different mtime even on coarse clocks.
-            themes.os.utime(
+            os.utime(
                 payload, ns=(source_info.st_atime_ns, source_info.st_mtime_ns - 10**9)
             )
             edited = True
         return chunk
 
-    monkeypatch.setattr(themes.os, "read", edit_after_read)
+    monkeypatch.setattr(os, "read", edit_after_read)
     npm = Mock(side_effect=fake_npm)
-    monkeypatch.setattr(themes, "_run_process", npm)
+    monkeypatch.setattr(theme_process, "run_process", npm)
 
     with pytest.raises(themes.JsonResumeThemeError, match="copy source changed"):
         themes.install_catalog_theme("flat")
@@ -585,12 +597,11 @@ def test_in_place_payload_edit_during_copy_preserves_current(cache, monkeypatch)
 def test_short_copy_write_preserves_active_theme_generation(cache, monkeypatch):
     from contextlib import contextmanager
     from unittest.mock import Mock
+    from django_resume.formats.json_resume import theme_cache, theme_process, themes
 
-    from django_resume.formats.json_resume import themes
-
-    monkeypatch.setattr(themes, "_run_process", fake_npm)
+    monkeypatch.setattr(theme_process, "run_process", fake_npm)
     themes.install_catalog_theme("even")
-    previous = themes._active_generation(cache)
+    previous = theme_cache._active_generation(cache)
     marker = (cache / ".current").read_bytes()
     payload = previous / "node_modules/jsonresume-theme-even/payload.js"
     payload.write_bytes(b"synthetic package payload")
@@ -609,7 +620,7 @@ def test_short_copy_write_preserves_active_theme_generation(cache, monkeypatch):
 
     monkeypatch.setattr(Path, "open", open_file)
     npm = Mock(side_effect=fake_npm)
-    monkeypatch.setattr(themes, "_run_process", npm)
+    monkeypatch.setattr(theme_process, "run_process", npm)
 
     with pytest.raises(themes.JsonResumeThemeError, match="copy destination"):
         themes.install_catalog_theme("flat")

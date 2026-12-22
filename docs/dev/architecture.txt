@@ -49,6 +49,32 @@ JSON Resume documents
    Turns a parsed document into planned plugin data and is the only writer of
    imported resumes (:doc:`jsonresume`).
 
+JSON Resume themes
+------------------
+
+``formats/json_resume/theme_catalog.py``
+   Which themes the site offers and may install, from its settings.
+
+``formats/json_resume/theme_files.py``
+   Opens files and directories of the theme cache without following links, and
+   refuses a directory that was exchanged while the cache is locked.
+
+``formats/json_resume/theme_process.py``
+   Runs npm and the renderer with limits on time and captured output, the
+   renderer also with a file size limit, and ends their process group.
+
+``formats/json_resume/theme_cache.py``
+   The directory with the installed themes: its lock, the active generation and
+   installs.
+
+``formats/json_resume/themes.py``
+   Searches, selects and renders themes. Host projects import from here.
+
+``theme_cache.py`` uses the three modules above it, and ``themes.py`` uses all
+four. Functions of ``theme_files``, ``theme_process`` and ``theme_cache`` are
+called through their module (``theme_process.run_process()``), so a test replaces
+them in one place.
+
 Restructuring plan (December 2026)
 ----------------------------------
 
@@ -66,9 +92,10 @@ first.
    parsing, the fetch of public URLs and the mapping to plugin data. The plugin
    forms need only the parser, but had to import the importer, which imports the
    plugins: a cycle hidden in a function-level import.
-3. **JSON Resume themes.** ``themes.py`` mixes the catalog, the private cache
-   directory, npm installs, a bounded process runner, the selection stored on a
-   resume and rendering.
+3. **JSON Resume themes** (done). ``themes.py`` mixed the catalog, the private
+   cache directory, npm installs, a bounded process runner, the selection stored
+   on a resume and rendering. Code that must not follow links or leave processes
+   behind was spread between them.
 4. **Theme selector views.** Three views build the same selector context.
 
 Left alone on purpose: ``interchange/`` and the export are already small and

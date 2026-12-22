@@ -1,12 +1,15 @@
 """Resource policy and stream failures are admitted before trusting child work."""
 
+import os
+import subprocess
+import sys
 import io
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from django_resume.formats.json_resume import themes
+from django_resume.formats.json_resume import theme_files, theme_process, themes
 
 
 @pytest.mark.parametrize("operation", ["install", "render", "catalog", "process"])
@@ -19,7 +22,7 @@ def test_invalid_timeout_starts_no_work(
     target = tmp_path / "absent-cache"
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
     popen = Mock()
-    monkeypatch.setattr(themes.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with pytest.raises(themes.JsonResumeThemeError, match="timeout"):
         if operation == "install":
             themes.install_catalog_theme("even", timeout=bad)
@@ -28,7 +31,7 @@ def test_invalid_timeout_starts_no_work(
         elif operation == "render":
             themes.render_theme(SimpleNamespace(), "jsonresume-theme-even", timeout=bad)
         else:
-            themes._run_process(["synthetic"], cwd=tmp_path, timeout=bad)
+            theme_process.run_process(["synthetic"], cwd=tmp_path, timeout=bad)
     popen.assert_not_called()
     assert not target.exists()
 
@@ -44,7 +47,7 @@ def test_invalid_output_budget_starts_no_work(
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
     setattr(settings, f"DJANGO_RESUME_JSON_RESUME_{setting}_MAX_BYTES", bad)
     popen = Mock()
-    monkeypatch.setattr(themes.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with pytest.raises(themes.JsonResumeThemeError):
         if setting == "PROCESS_OUTPUT":
             themes.install_catalog_theme("even")
@@ -72,12 +75,12 @@ def test_reader_failure_refuses_zero_exit_and_cleans_work(
         pid=12345,
     )
     setattr(process, stream_name, Broken(b"{}"))
-    monkeypatch.setattr(themes, "_wait_process_exit", Mock())
+    monkeypatch.setattr(theme_process, "_wait_process_exit", Mock())
     killed = Mock()
-    monkeypatch.setattr(themes, "_terminate_process_tree", killed)
-    monkeypatch.setattr(themes.subprocess, "Popen", Mock(return_value=process))
+    monkeypatch.setattr(theme_process, "_terminate_process_tree", killed)
+    monkeypatch.setattr(subprocess, "Popen", Mock(return_value=process))
     with pytest.raises(themes.JsonResumeThemeError, match="read") as error:
-        themes._run_process(["synthetic"], cwd=tmp_path, timeout=1)
+        theme_process.run_process(["synthetic"], cwd=tmp_path, timeout=1)
     assert "sensitive" not in str(error.value)
     assert killed.called
     assert process.wait.called
@@ -90,11 +93,11 @@ def test_unusable_trampoline_interpreter_starts_no_work(
 ):
     settings.DJANGO_RESUME_JSON_RESUME_PYTHON = bad
     popen = Mock()
-    monkeypatch.setattr(themes.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with pytest.raises(
         themes.JsonResumeThemeError, match="DJANGO_RESUME_JSON_RESUME_PYTHON"
     ):
-        themes._run_process(["synthetic"], cwd=tmp_path, timeout=5)
+        theme_process.run_process(["synthetic"], cwd=tmp_path, timeout=5)
     popen.assert_not_called()
 
 
@@ -103,11 +106,11 @@ def test_embedded_host_executable_is_not_used_as_python(tmp_path, monkeypatch):
     host = tmp_path / "uwsgi"
     host.write_text("#!/bin/sh\nexit 0\n")
     host.chmod(0o755)
-    monkeypatch.setattr(themes.sys, "executable", str(host))
+    monkeypatch.setattr(sys, "executable", str(host))
     popen = Mock()
-    monkeypatch.setattr(themes.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
     with pytest.raises(themes.JsonResumeThemeError, match="Python interpreter"):
-        themes._run_process(["synthetic"], cwd=tmp_path, timeout=5)
+        theme_process.run_process(["synthetic"], cwd=tmp_path, timeout=5)
     popen.assert_not_called()
 
 
@@ -120,8 +123,8 @@ def test_explicit_interpreter_setting_is_trusted_without_name_heuristic(
     platform_python = tmp_path / "platform-python"
     platform_python.symlink_to(sys.executable)
     settings.DJANGO_RESUME_JSON_RESUME_PYTHON = str(platform_python)
-    monkeypatch.setattr(themes, "_check_cache_authority", lambda: None)
-    result = themes._run_process(["true"], cwd=tmp_path, timeout=10)
+    monkeypatch.setattr(theme_files, "check_cache_authority", lambda: None)
+    result = theme_process.run_process(["true"], cwd=tmp_path, timeout=10)
     assert result.returncode == 0
 
 
@@ -146,9 +149,9 @@ def test_configured_interpreter_runs_process_in_pinned_directory(
     import sys
 
     settings.DJANGO_RESUME_JSON_RESUME_PYTHON = sys.executable
-    monkeypatch.setattr(themes.sys, "executable", "")
-    monkeypatch.setattr(themes, "_check_cache_authority", lambda: None)
-    result = themes._run_process(["pwd"], cwd=tmp_path, timeout=10)
+    monkeypatch.setattr(sys, "executable", "")
+    monkeypatch.setattr(theme_files, "check_cache_authority", lambda: None)
+    result = theme_process.run_process(["pwd"], cwd=tmp_path, timeout=10)
     assert result.returncode == 0
     assert result.stdout.strip() == str(tmp_path.resolve())
 
@@ -159,8 +162,8 @@ def test_cache_ancestors_need_only_search_permission(tmp_path):
     (locked / "cache").mkdir(mode=0o700)
     locked.chmod(0o311)
     try:
-        descriptor = themes._open_directory(locked / "cache" / "new", create=True)
-        themes.os.close(descriptor)
+        descriptor = theme_files.open_directory(locked / "cache" / "new", create=True)
+        os.close(descriptor)
         assert (locked / "cache" / "new").is_dir()
     finally:
         locked.chmod(0o700)
@@ -174,11 +177,11 @@ def test_existing_ancestors_are_not_recreated(tmp_path, monkeypatch):
         # Mandatory access control can refuse mkdir on existing directories.
         raise PermissionError("mkdir refused")
 
-    monkeypatch.setattr(themes.os, "mkdir", denied)
-    descriptor = themes._open_directory(existing, create=True)
-    themes.os.close(descriptor)
+    monkeypatch.setattr(os, "mkdir", denied)
+    descriptor = theme_files.open_directory(existing, create=True)
+    os.close(descriptor)
     with pytest.raises(PermissionError):
-        themes._open_directory(existing / "missing", create=True)
+        theme_files.open_directory(existing / "missing", create=True)
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])
@@ -206,8 +209,8 @@ def test_completed_command_retires_pipe_detached_child_before_reaping(
         f"sys.exit({exit_code})"
     )
     processes = []
-    popen = themes.subprocess.Popen
-    terminate = themes._terminate_process_tree
+    popen = subprocess.Popen
+    terminate = theme_process._terminate_process_tree
     retired_unreaped = []
 
     def launch(*args, **kwargs):
@@ -219,10 +222,10 @@ def test_completed_command_retires_pipe_detached_child_before_reaping(
         retired_unreaped.append(process.returncode is None)
         terminate(process)
 
-    monkeypatch.setattr(themes.subprocess, "Popen", launch)
-    monkeypatch.setattr(themes, "_terminate_process_tree", retire)
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(theme_process, "_terminate_process_tree", retire)
     try:
-        result = themes._run_process(
+        result = theme_process.run_process(
             [sys.executable, "-c", script], cwd=tmp_path, timeout=5
         )
         assert result.returncode == exit_code
@@ -254,16 +257,16 @@ def test_completed_command_retires_pipe_detached_child_before_reaping(
 def test_group_permission_error_only_accepts_darwin_completed_leader(
     monkeypatch, platform, exited, allowed
 ):
-    monkeypatch.setattr(themes.sys, "platform", platform)
-    monkeypatch.setattr(themes.os, "killpg", Mock(side_effect=PermissionError))
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
     waitid = Mock(return_value=SimpleNamespace(si_pid=123) if exited else None)
-    monkeypatch.setattr(themes.os, "waitid", waitid)
+    monkeypatch.setattr(os, "waitid", waitid)
     process = SimpleNamespace(pid=123)
     if allowed:
-        themes._terminate_process_tree(process)
+        theme_process._terminate_process_tree(process)
     else:
         with pytest.raises(PermissionError):
-            themes._terminate_process_tree(process)
+            theme_process._terminate_process_tree(process)
 
 
 @pytest.mark.parametrize("exited,allowed", [(True, True), (False, False)])
@@ -271,15 +274,15 @@ def test_darwin_group_permission_error_without_waitid_uses_poll(
     monkeypatch, exited, allowed
 ):
     # CPython before 3.13 on macOS has no os.waitid.
-    monkeypatch.delattr(themes.os, "waitid", raising=False)
-    monkeypatch.setattr(themes.sys, "platform", "darwin")
-    monkeypatch.setattr(themes.os, "killpg", Mock(side_effect=PermissionError))
+    monkeypatch.delattr(os, "waitid", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "killpg", Mock(side_effect=PermissionError))
     process = SimpleNamespace(pid=123, poll=Mock(return_value=0 if exited else None))
     if allowed:
-        themes._terminate_process_tree(process)
+        theme_process._terminate_process_tree(process)
     else:
         with pytest.raises(PermissionError):
-            themes._terminate_process_tree(process)
+            theme_process._terminate_process_tree(process)
     process.poll.assert_called_once_with()
 
 
@@ -290,7 +293,7 @@ def test_command_completion_without_waitid_retires_group(
     import os
     import sys
 
-    monkeypatch.delattr(themes.os, "waitid", raising=False)
+    monkeypatch.delattr(os, "waitid", raising=False)
     killed = []
     killpg = os.killpg
 
@@ -298,9 +301,9 @@ def test_command_completion_without_waitid_retires_group(
         killed.append(pgid)
         return killpg(pgid, sig)
 
-    monkeypatch.setattr(themes.os, "killpg", record)
-    monkeypatch.setattr(themes, "_check_cache_authority", lambda: None)
-    result = themes._run_process(
+    monkeypatch.setattr(os, "killpg", record)
+    monkeypatch.setattr(theme_files, "check_cache_authority", lambda: None)
+    result = theme_process.run_process(
         [sys.executable, "-c", f"print('done'); raise SystemExit({exit_code})"],
         cwd=tmp_path,
         timeout=10,

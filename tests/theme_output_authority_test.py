@@ -1,5 +1,7 @@
 """Private render input staging and HTML output admission regressions."""
 
+import shutil
+import sys
 import os
 from contextlib import contextmanager
 from pathlib import Path
@@ -7,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from django_resume.formats.json_resume import themes
+from django_resume.formats.json_resume import theme_cache, theme_process, themes
 from . import theme_generation_test
 
 cache = theme_generation_test.cache
@@ -35,8 +37,8 @@ def test_short_render_input_write_stops_before_cache_lock(cache, monkeypatch):
         pytest.fail("Renderer started after incomplete input write")
 
     monkeypatch.setattr(Path, "open", open_file)
-    monkeypatch.setattr(themes, "_theme_cache_lock", unexpected_lock)
-    monkeypatch.setattr(themes, "_run_process", unexpected_renderer)
+    monkeypatch.setattr(theme_cache, "theme_cache_lock", unexpected_lock)
+    monkeypatch.setattr(theme_process, "run_process", unexpected_renderer)
 
     with pytest.raises(themes.JsonResumeThemeError, match="Short write"):
         themes.render_catalog_theme(SimpleNamespace(), "even")
@@ -116,7 +118,7 @@ def test_output_replacement_is_refused_without_reading_unadmitted_bytes(
         output_paths.append(output)
         return SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(theme_process, "run_process", render)
     monkeypatch.setattr(os, "open", open_output)
     monkeypatch.setattr(os, "read", read)
     monkeypatch.setattr(os, "fstat", fstat)
@@ -163,7 +165,7 @@ def test_output_read_requires_one_descriptor_generation(cache, monkeypatch, muta
                 path.write_bytes(b"c" * (len(body) if mutation == "rewrite" else 16))
         return chunk
 
-    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(theme_process, "run_process", render)
     monkeypatch.setattr(os, "open", open_output)
     monkeypatch.setattr(os, "read", read)
     if mutation == "stable":
@@ -219,7 +221,7 @@ def test_output_close_does_not_replace_admission_error(
             closed.append(fd)
             raise OSError(f"synthetic close failure for {output_path}")
 
-    monkeypatch.setattr(themes, "_run_process", render)
+    monkeypatch.setattr(theme_process, "run_process", render)
     monkeypatch.setattr(os, "open", open_file)
     monkeypatch.setattr(os, "read", read)
     monkeypatch.setattr(os, "close", close)
@@ -245,7 +247,7 @@ def test_render_input_cleanup_does_not_replace_render_error(
     cache, monkeypatch, failure, error, message
 ):
     input_dirs = []
-    original_rmtree = themes.shutil.rmtree
+    original_rmtree = shutil.rmtree
 
     def render(command, *, cwd, timeout, file_size_limit):
         input_dirs.append(Path(command[2]).parent)
@@ -263,10 +265,12 @@ def test_render_input_cleanup_does_not_replace_render_error(
                 raise OSError(f"synthetic cleanup failure for {path}")
         return original_rmtree(path, *args, ignore_errors=ignore_errors, **kwargs)
 
-    monkeypatch.setattr(themes, "_run_process", render)
-    monkeypatch.setattr(themes.shutil, "rmtree", rmtree)
+    monkeypatch.setattr(theme_process, "run_process", render)
+    monkeypatch.setattr(shutil, "rmtree", rmtree)
     if failure == "pin":
-        monkeypatch.setattr(themes, "_catalog_theme_installed", lambda *a: False)
+        monkeypatch.setattr(
+            theme_cache, "generation_has_catalog_theme", lambda *a: False
+        )
 
     with pytest.raises(error, match=message) as raised:
         themes.render_catalog_theme(SimpleNamespace(), "even")
@@ -280,11 +284,10 @@ def test_render_input_cleanup_does_not_replace_render_error(
 
 @pytest.mark.parametrize("size", [32, 8192])
 def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
-    import sys
 
     limit = 32
     settings.DJANGO_RESUME_JSON_RESUME_RENDER_MAX_BYTES = limit
-    renderer = themes._resumed_bin(cache)
+    renderer = theme_cache.resumed_bin(cache)
     renderer.write_text(
         f"#!{sys.executable}\n"
         "import errno, sys\n"
@@ -299,7 +302,7 @@ def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
     )
     renderer.chmod(0o755)
 
-    run_process = themes._run_process
+    run_process = theme_process.run_process
     staged = []
 
     def measure(command, **kwargs):
@@ -308,7 +311,7 @@ def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
         staged.append((output, output.stat().st_size))
         return completed
 
-    monkeypatch.setattr(themes, "_run_process", measure)
+    monkeypatch.setattr(theme_process, "run_process", measure)
     if size > limit:
         with pytest.raises(themes.JsonResumeThemeError, match="exceeds maximum size"):
             themes.render_catalog_theme(SimpleNamespace(), "even")
@@ -320,7 +323,6 @@ def test_renderer_file_growth_is_bounded(cache, settings, monkeypatch, size):
 
 
 def test_theme_install_uses_inherited_file_size_limit(cache, settings, monkeypatch):
-    import sys
 
     settings.DJANGO_RESUME_JSON_RESUME_RENDER_MAX_BYTES = 32
     npm = cache / "fake-npm"
@@ -330,9 +332,9 @@ def test_theme_install_uses_inherited_file_size_limit(cache, settings, monkeypat
         "Path('installed-file').write_bytes(b'x' * 8192)\n"
     )
     npm.chmod(0o755)
-    monkeypatch.setattr(themes.shutil, "which", lambda name: str(npm))
+    monkeypatch.setattr(shutil, "which", lambda name: str(npm))
 
     themes.install_catalog_theme("even")
 
-    generation = themes._active_generation(cache)
+    generation = theme_cache._active_generation(cache)
     assert (generation / "installed-file").stat().st_size == 8192

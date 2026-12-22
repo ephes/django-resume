@@ -1,5 +1,7 @@
 """Damaged/restored caches never acquire renderer or installer authority."""
 
+import subprocess
+import sys
 import json
 import os
 import tracemalloc
@@ -7,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from django_resume.formats.json_resume import themes
+from django_resume.formats.json_resume import theme_cache, theme_process, themes
 from . import theme_generation_test
 from .theme_generation_test import seed
 
@@ -38,7 +40,9 @@ def test_cache_refuses_redirected_generation(cache, tmp_path, monkeypatch, kind)
         cache.rename(moved)
         cache.symlink_to(outside, target_is_directory=True)
     calls = []
-    monkeypatch.setattr(themes, "_run_process", lambda *a, **kw: calls.append(True))
+    monkeypatch.setattr(
+        theme_process, "run_process", lambda *a, **kw: calls.append(True)
+    )
     with pytest.raises(themes.JsonResumeThemeError):
         themes.render_catalog_theme(SimpleNamespace(), "even")
     assert calls == []
@@ -47,7 +51,7 @@ def test_cache_refuses_redirected_generation(cache, tmp_path, monkeypatch, kind)
 def test_generation_replacement_before_install_is_refused(cache, monkeypatch):
     seed(cache / "generation-valid")
     (cache / ".current").write_text("generation-valid")
-    original = themes._generation_requirements
+    original = theme_cache._generation_requirements
     calls = []
 
     def replace(target):
@@ -56,8 +60,10 @@ def test_generation_replacement_before_install_is_refused(cache, monkeypatch):
         seed(target)
         return required
 
-    monkeypatch.setattr(themes, "_generation_requirements", replace)
-    monkeypatch.setattr(themes, "_run_process", lambda *a, **kw: calls.append(True))
+    monkeypatch.setattr(theme_cache, "_generation_requirements", replace)
+    monkeypatch.setattr(
+        theme_process, "run_process", lambda *a, **kw: calls.append(True)
+    )
     with pytest.raises(themes.JsonResumeThemeError, match="changed"):
         themes.install_catalog_theme("flat")
     assert calls == []
@@ -86,27 +92,29 @@ def test_corrupt_manifest_refuses_install_preserves_current(
         }[damage]
         manifest.write_bytes(content)
     calls = []
-    monkeypatch.setattr(themes, "_run_process", lambda *a, **kw: calls.append(True))
+    monkeypatch.setattr(
+        theme_process, "run_process", lambda *a, **kw: calls.append(True)
+    )
     with pytest.raises(themes.JsonResumeThemeError):
         themes.install_catalog_theme("flat")
     assert calls == []
     assert not (cache / ".current").exists()
-    assert themes._resumed_bin(cache).read_text() == "complete"
+    assert theme_cache.resumed_bin(cache).read_text() == "complete"
 
 
 def test_metadata_reader_bounds_growth(cache, monkeypatch):
-    original_read = themes.os.read
+    original_read = os.read
     sizes = []
 
     def growing(fd, size):
         sizes.append(size)
         return b" " * size
 
-    monkeypatch.setattr(themes.os, "read", growing)
+    monkeypatch.setattr(os, "read", growing)
     with pytest.raises(themes.JsonResumeThemeError):
-        themes._generation_requirements(cache)
+        theme_cache._generation_requirements(cache)
     assert sum(sizes) <= 1024 * 1024 + 1
-    monkeypatch.setattr(themes.os, "read", original_read)
+    monkeypatch.setattr(os, "read", original_read)
 
 
 def test_manifest_depth_check_memory_is_bounded_by_nesting(tmp_path, monkeypatch):
@@ -126,11 +134,11 @@ def test_manifest_depth_check_memory_is_bounded_by_nesting(tmp_path, monkeypatch
         return decoded
 
     with monkeypatch.context() as patch:
-        patch.setattr(themes.json, "loads", decode)
+        patch.setattr(json, "loads", decode)
         if not was_tracing:
             tracemalloc.start()
         try:
-            admitted = themes._read_manifest(manifest)
+            admitted = theme_cache._read_manifest(manifest)
             extra_bytes = tracemalloc.get_traced_memory()[1] - baseline
         finally:
             if not was_tracing:
@@ -150,19 +158,18 @@ def test_manifest_container_depth_limit(tmp_path, depth):
     manifest.write_text(json.dumps(document), encoding="utf-8")
 
     if depth == 64:
-        assert themes._read_manifest(manifest) == document
+        assert theme_cache._read_manifest(manifest) == document
     else:
         with pytest.raises(themes.JsonResumeThemeError, match="Invalid .* manifest"):
-            themes._read_manifest(manifest)
+            theme_cache._read_manifest(manifest)
 
 
 def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):
-    import sys
 
     working = tmp_path / "working"
     working.mkdir()
     (working / "sentinel").write_text("trusted")
-    popen = themes.subprocess.Popen
+    popen = subprocess.Popen
 
     def replace_before_launch(*args, **kwargs):
         working.rename(tmp_path / "retired")
@@ -170,8 +177,8 @@ def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):
         (working / "sentinel").write_text("replacement")
         return popen(*args, **kwargs)
 
-    monkeypatch.setattr(themes.subprocess, "Popen", replace_before_launch)
-    result = themes._run_process(
+    monkeypatch.setattr(subprocess, "Popen", replace_before_launch)
+    result = theme_process.run_process(
         [
             sys.executable,
             "-c",
@@ -187,7 +194,7 @@ def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):
 def test_generation_replacement_after_pin_check_refuses_renderer(cache, monkeypatch):
     seed(cache / "generation-valid")
     (cache / ".current").write_text("generation-valid")
-    original = themes._catalog_theme_installed
+    original = theme_cache.generation_has_catalog_theme
     calls = []
 
     def replace(target, entry):
@@ -196,8 +203,10 @@ def test_generation_replacement_after_pin_check_refuses_renderer(cache, monkeypa
         seed(target)
         return installed
 
-    monkeypatch.setattr(themes, "_catalog_theme_installed", replace)
-    monkeypatch.setattr(themes, "_run_process", lambda *a, **kw: calls.append(True))
+    monkeypatch.setattr(theme_cache, "generation_has_catalog_theme", replace)
+    monkeypatch.setattr(
+        theme_process, "run_process", lambda *a, **kw: calls.append(True)
+    )
     with pytest.raises(themes.JsonResumeThemeError, match="changed"):
         themes.render_catalog_theme(SimpleNamespace(), "even")
     assert calls == []

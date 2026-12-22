@@ -26,7 +26,7 @@ class JsonResumeImportError(ValueError):
         self.field = field
 
 
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict:
+def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict:
     result = {}
     for key, value in pairs:
         if key in result:
@@ -79,7 +79,7 @@ def _loads_document(text: str) -> dict:
     try:
         document = json.loads(
             text,
-            object_pairs_hook=_reject_duplicate_keys,
+            object_pairs_hook=reject_duplicate_keys,
             parse_constant=_finite_json_number,
             parse_float=_finite_json_number,
             parse_int=_json_integer,
