@@ -370,3 +370,128 @@ def test_owner_creates_and_updates_token_in_admin(client, resume):
     resume.refresh_from_db()
     [item] = resume.plugin_data["token"]["items"]
     assert (item["token"], item["receiver"]) == (created["token"], "Renamed")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("theme", ["plain", "headwind", "editorial"])
+def test_owner_creates_updates_and_deletes_token_inline(client, resume, theme):
+    resume.owner.save()
+    resume.plugin_data = {"theme": {"name": theme}}
+    resume.save()
+    client.force_login(resume.owner)
+    inline = TokenPlugin().inline
+    post_url = inline.get_post_item_url(resume.pk)
+
+    def stored_items():
+        resume.refresh_from_db()
+        return resume.plugin_data["token"]["items"]
+
+    add_form = client.get(inline.get_edit_item_url(resume.pk))
+    assert add_form.status_code == 200
+    # The credential the owner typed counts, not the proposed one.
+    created = _hidden_values(add_form.content.decode()) | {
+        "token": "synthetic & secret",
+        "receiver": "<b>Synthetic</b>",
+    }
+    response = client.post(post_url, created)
+    assert response.status_code == 200
+    [item] = stored_items()
+    assert item["id"] == created["id"]
+    assert (item["token"], item["receiver"]) == (
+        "synthetic & secret",
+        "<b>Synthetic</b>",
+    )
+    content = response.content.decode()
+    assert "&lt;b&gt;Synthetic&lt;/b&gt;" in content
+    edit_url = inline.get_edit_item_url(resume.pk, item["id"])
+    assert edit_url in content
+    cv_url = response.context["entry"]["cv_link"]
+    assert f'href="{html.escape(cv_url)}"' in content
+    assert client.get(cv_url).status_code == 200
+    client.logout()
+    assert client.get(cv_url).status_code == 200
+    client.force_login(resume.owner)
+
+    edit_form = client.get(edit_url)
+    assert edit_form.status_code == 200
+    updated = _hidden_values(edit_form.content.decode()) | {"receiver": "Renamed"}
+    response = client.post(post_url, updated)
+    assert response.status_code == 200
+    [renamed] = stored_items()
+    assert renamed == item | {"receiver": "Renamed"}
+
+    delete_url = response.context["entry"]["delete_url"]
+    assert html.escape(delete_url) in response.content.decode()
+    assert client.delete(delete_url).status_code == 200
+    assert stored_items() == []
+
+
+@pytest.mark.django_db
+def test_invalid_inline_token_is_shown_again_and_not_stored(client, resume):
+    resume.owner.save()
+    resume.save()
+    client.force_login(resume.owner)
+    inline = TokenPlugin().inline
+    add_form = client.get(inline.get_edit_item_url(resume.pk))
+    data = _hidden_values(add_form.content.decode()) | {"receiver": ""}
+
+    response = client.post(inline.get_post_item_url(resume.pk), data)
+
+    assert response.status_code == 200
+    assert response.context["form"].errors.keys() == {"receiver"}
+    content = response.content.decode()
+    assert "This field is required." in content
+    assert _hidden_values(content)["token"] == data["token"]
+    resume.refresh_from_db()
+    assert resume.plugin_data == {}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+def test_token_forms_show_the_generated_link_of_imported_items(client, resume, surface):
+    """Imports accept any item ID and additional item values."""
+    resume.owner.is_staff = True
+    resume.owner.save()
+    item = {
+        "id": "client.1",
+        "token": "synthetic",
+        "receiver": "Synthetic",
+        "cv_link": "javascript:alert(1)",
+    }
+    resume.plugin_data = {"token": {"items": [item]}}
+    resume.save()
+    client.force_login(resume.owner)
+    editor = getattr(TokenPlugin(), surface)
+    url = (
+        editor.get_change_url(resume.pk)
+        if surface == "admin"
+        else editor.get_edit_item_url(resume.pk, item["id"])
+    )
+
+    content = client.get(url).content.decode()
+
+    assert "javascript:alert" not in content
+    assert f"/{resume.slug}/cv/?token=synthetic" in content
+
+
+@pytest.mark.django_db
+def test_inline_token_fragments_work_next_to_each_other(client, resume):
+    resume.owner.save()
+    resume.plugin_data = {
+        "token": {"items": [{"id": "a.1", "token": "synthetic", "receiver": "A"}]}
+    }
+    resume.save()
+    client.force_login(resume.owner)
+    inline = TokenPlugin().inline
+
+    form = client.get(inline.get_edit_item_url(resume.pk, "a.1")).content.decode()
+    # A label tied to an ID would focus the field of the first open form.
+    assert not re.search(r"<label[^>]* for=", form)
+    assert 'id="id_token"' not in form and 'id="id_receiver"' not in form
+
+    saved = client.post(inline.get_post_item_url(resume.pk), _hidden_values(form))
+    # A stored ID is no safe CSS selector.
+    assert re.findall(r'hx-target="([^"]*)"', saved.content.decode()) == [
+        "closest div",
+        "closest div",
+    ]

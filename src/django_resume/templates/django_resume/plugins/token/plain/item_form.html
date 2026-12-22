@@ -1,0 +1,23 @@
+<form id="{{ plugin_name }}-item-{{ form.item_id }}" hx-post="{{ form.post_url }}" hx-target="this" hx-swap="outerHTML">
+  {% include "django_resume/edit_revision.html" %}
+  {{ form.non_field_errors }}
+  {{ form.id }}
+  {{ form.created }}
+  {{ form.created.errors }}
+  <p>
+    <label>
+      {{ form.token.label }}
+      <input type="text" name="token" maxlength="{{ form.token.field.max_length }}" value="{{ form.token.value|default_if_none:"" }}" required>
+    </label>
+  </p>
+  {{ form.token.errors }}
+  <p>
+    <label>
+      {{ form.receiver.label }}
+      <input type="text" name="receiver" maxlength="{{ form.receiver.field.max_length }}" value="{{ form.receiver.value|default_if_none:"" }}" required>
+    </label>
+  </p>
+  {{ form.receiver.errors }}
+  <p>{{ form.cv_link }}</p>
+  <button type="submit">Save</button>
+</form>

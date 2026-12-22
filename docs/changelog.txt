@@ -9,6 +9,11 @@ Fixes
 ^^^^^
 * Create and update CV tokens in the Django admin with Django 6.0 and newer
   again. Saving a token failed with a server error there and stored nothing.
+* Answer the owner-only inline endpoints for adding, editing and saving a single
+  CV token (``token-add-item``, ``token-edit-item``, ``token-item-post``) with
+  plain fragments instead of a server error. Bundled pages do not link to them.
+* Show the generated CV link in token forms even if an imported token item brings
+  its own ``cv_link`` value.
 * Delete new uploads of a list item form with image fields when saving the item
   fails, as for all other plugin forms. No built-in item form has image fields.
 * Keep new uploads of all plugin forms when the save is committed and only a

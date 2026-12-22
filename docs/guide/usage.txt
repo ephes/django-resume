@@ -53,9 +53,10 @@ This is the list of built-in plugins that come with django-resume:
   Portable work imports continue to append highlights to the description;
   private round-trip imports validate the stored badge lists.
 - **Tokens**: A token that you can use to access parts of the resume that are protected.
-  The owner-only token flat-edit endpoint returns the saved requirement as a
-  fragment. Bundled pages do not expose this editor; integrations can embed its
-  form using HTMX and their page's CSRF handling.
+  The owner-only inline endpoints of the token plugin return the token
+  requirement and single tokens as fragments. Bundled pages do not expose these
+  editors; integrations can embed their forms using HTMX and their page's CSRF
+  handling.
   When a token is required, only the resume owner and staff users can open
   the CV without one; any other visitor, logged in or not, needs a valid
   ``?token=`` link. The token-gated CV and its 403 page are sent with

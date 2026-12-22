@@ -156,6 +156,27 @@ class TokenItemForm(ListItemFormMixin, forms.Form):
         base_url = reverse("django_resume:cv", kwargs={"slug": resume.slug})
         link = f"{base_url}?{urlencode({'token': self.token})}"
         self.fields["cv_link"].initial = link
+        # Form data wins over the field, and imported items can contain any link.
+        self.initial["cv_link"] = link
+
+    @staticmethod
+    def get_initial() -> dict[str, Any]:
+        """A new token proposes its own values, see ``__init__``."""
+        return {}
+
+    def set_context(self, item: dict, context: dict[str, Any]) -> dict[str, Any]:
+        # The stored token may differ from the one this form proposed.
+        self.token = item["token"]
+        self.generate_cv_link(self.resume)
+        context["entry"] = {
+            "id": item["id"],
+            "token": item["token"],
+            "receiver": item["receiver"],
+            "cv_link": self.fields["cv_link"].initial,
+            "edit_url": context["edit_url"],
+            "delete_url": context["delete_url"],
+        }
+        return context
 
     def clean_token(self) -> str:
         token = self.cleaned_data["token"]

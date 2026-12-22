@@ -1,0 +1,7 @@
+<div id="{{ plugin_name }}-item-{{ entry.id }}">
+  <p>{{ entry.receiver }}: <a href="{{ entry.cv_link }}" target="_blank" rel="noreferrer noopener">{{ entry.token }}</a></p>
+  {% if show_edit_button %}
+    <button hx-get="{{ entry.edit_url }}" hx-target="closest div" hx-swap="outerHTML">Edit token</button>
+    <button hx-delete="{{ entry.delete_url }}" hx-target="closest div" hx-swap="delete" hx-confirm="Delete this item?">Delete token</button>
+  {% endif %}
+</div>
