@@ -34,6 +34,11 @@ Fixes
   filelock 4.1.0, the last releases for that interpreter; their open
   advisories are fixed only in releases that need Python 3.11. The package's
   own requirements are unchanged.
+* Update docutils 0.22.4 → 0.23.2 for documentation builds and parse5 7.3.0 →
+  8.1.1 (with entities 9.0.0) for the JavaScript tests in the development
+  lockfiles, which fixes their known advisories. A uv override lifts the
+  docutils cap of the locked Sphinx releases, and an npm override the parse5
+  range of jsdom 26. Installed packages are not affected.
 
 Documentation
 ^^^^^^^^^^^^^
