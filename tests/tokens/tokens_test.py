@@ -8,6 +8,7 @@ import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.test import override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from django_resume.plugins.tokens import (
@@ -15,6 +16,7 @@ from django_resume.plugins.tokens import (
     TokenPlugin,
     generate_random_string,
     get_token_ttl,
+    normalize_token_created,
 )
 
 
@@ -530,3 +532,76 @@ def test_rotating_an_imported_token_replaces_the_old_one(client, resume, surface
         (" client.1", "rotated"),
         ("client.1", "sibling"),
     ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+def test_replacing_an_expired_token_starts_a_new_lifetime(client, resume, surface):
+    resume.owner.is_staff = True
+    resume.owner.save()
+    expired = (timezone.now() - timedelta(days=40)).isoformat()
+    item = {"id": "1", "token": "old", "receiver": "Synthetic", "created": expired}
+    resume.plugin_data = {"token": {"items": [item]}}
+    resume.save()
+    editor = getattr(TokenPlugin(), surface)
+    if surface == "admin":
+        form_url = editor.get_change_url(resume.pk)
+        post_url = editor.get_change_item_post_url(resume.pk)
+    else:
+        form_url = editor.get_edit_item_url(resume.pk, "1")
+        post_url = editor.get_post_item_url(resume.pk)
+    cv_url = reverse("django_resume:cv", kwargs={"slug": resume.slug})
+
+    def save(content, **changes):
+        client.force_login(resume.owner)
+        # The last form on the page is the one of the item.
+        form = content[content.rindex("<form") :]
+        response = client.post(post_url, _hidden_values(form) | changes)
+        assert response.status_code == 200
+        resume.refresh_from_db()
+        [stored] = resume.plugin_data["token"]["items"]
+        client.logout()
+        return response.content.decode(), stored
+
+    client.force_login(resume.owner)
+    content = client.get(form_url).content.decode()
+
+    # Other changes must not make an expired link valid again.
+    _, stored = save(content, receiver="Renamed")
+    assert stored["receiver"] == "Renamed"
+    assert normalize_token_created(stored["created"]) == normalize_token_created(
+        expired
+    )
+    assert client.get(cv_url, {"token": "old"}).status_code == 403
+
+    client.force_login(resume.owner)
+    content = client.get(form_url).content.decode()
+    content, replaced = save(content, token="new")
+    assert client.get(cv_url, {"token": "new"}).status_code == 200
+    assert client.get(cv_url, {"token": "old"}).status_code == 403
+
+    if surface == "admin":
+        # The form shown after saving can be submitted again.
+        _, stored = save(content, receiver="Again")
+        assert stored == replaced | {"receiver": "Again"}
+        assert client.get(cv_url, {"token": "new"}).status_code == 200
+
+
+@pytest.mark.django_db
+@override_settings(TIME_ZONE="Europe/Berlin")
+def test_token_created_in_the_repeated_hour_can_be_edited(client, resume):
+    """Its local time, 02:30 on the day the clocks go back, is ambiguous."""
+    created = "2026-10-25T01:30:00+00:00"
+    item = {"id": "1", "token": "old", "receiver": "Synthetic", "created": created}
+    resume.owner.save()
+    resume.plugin_data = {"token": {"items": [item]}}
+    resume.save()
+    inline = TokenPlugin().inline
+    client.force_login(resume.owner)
+    form = client.get(inline.get_edit_item_url(resume.pk, "1")).content.decode()
+
+    changes = _hidden_values(form) | {"receiver": "Renamed"}
+    client.post(inline.get_post_item_url(resume.pk), changes)
+
+    resume.refresh_from_db()
+    assert resume.plugin_data["token"]["items"] == [item | {"receiver": "Renamed"}]

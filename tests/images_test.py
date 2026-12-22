@@ -365,6 +365,47 @@ def test_failed_item_save_removes_its_new_upload(
     assert stored_uploads() == []
 
 
+class PickyLogoItemForm(LogoItemForm):
+    def clean(self):
+        super().clean()
+        raise forms.ValidationError("Refused after the image was stored.")
+
+
+class PickyLogoListPlugin(LogoListPlugin):
+    @staticmethod
+    def get_form_classes():
+        return {"item": PickyLogoItemForm, "flat": forms.Form}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("surface", ["admin", "inline"])
+def test_upload_of_a_form_refused_by_its_own_clean_is_removed(
+    resume, rf, in_memory_storage, monkeypatch, surface
+):
+    resume.owner.is_staff = True
+    resume.owner.save()
+    resume.save()
+    editor = getattr(PickyLogoListPlugin(), surface)
+    monkeypatch.setattr(
+        editor,
+        "get_change_item_post_url" if surface == "admin" else "get_post_item_url",
+        lambda resume_id: "/synthetic/",
+    )
+    monkeypatch.setattr(base, "render", lambda *args, **kwargs: HttpResponse())
+    monkeypatch.setattr(editor, "template_path", lambda *args: "", raising=False)
+    data = {
+        "id": "",
+        "name": "Synthetic",
+        "logo": SimpleUploadedFile("logo.png", png_bytes(2, 2)),
+    }
+    request = rf.post("/", revision_data(editor, resume, data, "item:"))
+    request.user = resume.owner
+    assert editor.post_item_view(request, resume.pk).status_code == 200
+    resume.refresh_from_db()
+    assert resume.plugin_data == {}
+    assert stored_uploads() == []
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("surface", ["admin", "inline"])
 def test_failing_commit_callback_keeps_the_committed_upload(

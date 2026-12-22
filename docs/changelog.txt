@@ -36,6 +36,11 @@ Fixes
   if another deployment, such as a staging copy, uses the same storage.
 * Create and update CV tokens in the Django admin with Django 6.0 and newer
   again. Saving a token failed with a server error there and stored nothing.
+* Start a new lifetime when the token of an existing CV token item is replaced.
+  The item kept its old creation time, so the new link of an expired item was
+  refused at once. Saving other changes still does not renew a link.
+  A token created in the repeated hour at the end of daylight saving time can be
+  edited again.
 * Answer the owner-only inline endpoints for adding, editing and saving a single
   CV token (``token-add-item``, ``token-edit-item``, ``token-item-post``) with
   plain fragments instead of a server error. Bundled pages do not link to them.
@@ -46,6 +51,8 @@ Fixes
   one with the trimmed ID, and a replaced CV token stayed valid.
 * Delete new uploads of a list item form with image fields when saving the item
   fails, as for all other plugin forms. No built-in item form has image fields.
+* Delete new uploads of a custom plugin form whose own ``clean()`` refuses it after
+  ``ImageFormMixin`` stored them. No built-in form does that.
 * Keep new uploads of all plugin forms when the save is committed and only a
   later ``on_commit`` callback of the host project fails. They were deleted
   although the stored resume refers to them.

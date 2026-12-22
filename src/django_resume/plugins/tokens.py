@@ -139,6 +139,10 @@ class TokenItemForm(ListItemFormMixin, forms.Form):
 
         if not self.initial.get("token"):
             self.fields["token"].initial = generate_random_string()
+        else:
+            # Use the stored time. A form shown again after replacing the token
+            # posts the old one, and a local time can be ambiguous.
+            self.fields["created"].disabled = True
         self.token = self.initial.get("token") or self.fields["token"].initial
 
         created = normalize_token_created(self.initial.get("created"))
@@ -185,8 +189,11 @@ class TokenItemForm(ListItemFormMixin, forms.Form):
         return token
 
     def clean_created(self) -> str:
+        """Start the lifetime of a new token now, but never extend an old one."""
         created = self.cleaned_data["created"]
-        if created is None:
+        stored_token = self.initial.get("token")
+        replaced = stored_token and self.cleaned_data.get("token") != stored_token
+        if created is None or replaced:
             created = timezone.now()
         return created.isoformat()
 

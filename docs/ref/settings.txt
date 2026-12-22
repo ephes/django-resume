@@ -19,9 +19,11 @@ disable age-based expiry checks. Older stored token entries without a
 compatibility. With expiry enabled, a present but malformed/out-of-range
 creation timestamp is refused as expired. Valid extreme dates and large TTLs
 are compared by elapsed age without overflowing datetime boundaries. Setting
-``None`` disables these expiry checks. The owner token editor retains its
-existing normalization: missing/malformed creation timestamps initialize to the
-current time, and saving the item renews its timestamp/TTL.
+``None`` disables these expiry checks. When the owner replaces the token of an
+item, the creation timestamp is set to the current time, so the new link is valid
+for the full period. Saving other changes keeps the timestamp and does not renew
+an expired link. Only a missing or malformed timestamp is then set to the current
+time.
 
 Authentication also enforces fixed stored-policy work limits: 256 items,
 65,536 aggregate UTF-8 secret bytes and 128 characters per creation string.

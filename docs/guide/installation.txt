@@ -81,12 +81,13 @@ Keep Pillow's default strict truncated-image handling enabled; do not set
 ``PIL.ImageFile.LOAD_TRUNCATED_IMAGES = True`` in the host application:
 uploads fail closed while that global lenient option is enabled.
 
-If an upload or the plugin database mutation fails, the editing views delete
-only uploads newly created by that operation. Existing images and plugin data
-are preserved. Storage must support deletion for compensation to succeed;
-a backend deletion failure is reported rather than silently ignored. Custom
-views using ``ImageFormMixin`` must call ``cleanup_new_image_uploads()`` if
-persistence fails after successful validation.
+If an upload, the form's own validation or the plugin database mutation fails,
+the editing views delete only uploads newly created by that operation. Existing
+images and plugin data are preserved. Storage must support deletion for
+compensation to succeed; a backend deletion failure is reported rather than
+silently ignored. Custom views using ``ImageFormMixin`` must call
+``cleanup_new_image_uploads()`` if the form is invalid or persistence fails after
+successful validation.
 
 If an image is replaced or removed in an editor, its old file stays in storage by
 default, and its address keeps working. Set

@@ -65,6 +65,9 @@ This is the list of built-in plugins that come with django-resume:
   ``Referrer-Policy: no-referrer``. Generated CV links query-encode the exact
   stored token, including punctuation and Unicode, so editable credentials
   containing ``+``, ``&``, ``=`` or ``#`` remain redeemable.
+  Links expire 30 days after the token was created, unless the site sets another
+  period (see :doc:`../ref/settings`). To replace an expired link, change the
+  token of the item or add a new one; other changes do not renew it.
   The built-in CV enforces this stored policy even if the token renderer is
   unregistered. Removing a display plugin never makes a protected CV public.
   Missing token data requires a token; only explicit ``token_required: false``

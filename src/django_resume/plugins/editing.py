@@ -141,8 +141,8 @@ class LockedResumeMutationMixin:
     ) -> Iterator[tuple[Resume, list[forms.Form]]]:
         """Lock the resume and clean up the image files of the listed forms.
 
-        New uploads are deleted if the save fails, and the images they replace
-        or that were removed once it is committed.
+        New uploads are deleted if the form is refused or the save fails, and the
+        images they replace or that were removed once it is committed.
 
         Add a form to the list before validating it, because that stores its
         files. Deleting new uploads covers a failing commit, but not an error
@@ -161,6 +161,10 @@ class LockedResumeMutationMixin:
                 # Registered before the save, so it runs before callbacks of it.
                 transaction.on_commit(mark_committed, using=resume._state.db)
                 yield resume, submitted
+                for form in submitted:
+                    # A form's own clean() can refuse it after storing its files.
+                    if isinstance(form, ImageFormMixin) and form.errors:
+                        form.cleanup_new_image_uploads()
                 replaced = [
                     filename
                     for form in submitted
