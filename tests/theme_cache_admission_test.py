@@ -54,8 +54,8 @@ def test_generation_replacement_before_install_is_refused(cache, monkeypatch):
     original = theme_cache._generation_requirements
     calls = []
 
-    def replace(target):
-        required = original(target)
+    def replace(target, **kwargs):
+        required = original(target, **kwargs)
         target.rename(cache / "generation-retired")
         seed(target)
         return required

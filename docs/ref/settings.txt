@@ -85,7 +85,10 @@ server. When ``False``, those views never run npm: they work only for catalog
 themes whose pinned version and configured renderer manifest version are already
 installed in the cache and answer
 ``403`` otherwise. Operators install themes ahead of time with
-``python manage.py install_json_resume_catalog_themes [KEY ...]``.
+``python manage.py install_json_resume_catalog_themes [KEY ...]``. The command
+does nothing if the themes and the renderer are already installed in the pinned
+versions, so every deploy can run it. It compares version numbers, not files; if
+the cache is damaged, ``--force`` fetches all its packages again.
 
 Every install passes ``--ignore-scripts``, so npm lifecycle scripts of themes
 and their dependencies do not run. Rendering a theme still executes its

@@ -34,9 +34,11 @@ PUBLIC_NAMES = {
         ThemeCatalogEntry ThemeOwnershipChanged ThemePublicationUncertain
         ThemeSearchResult UnknownThemeCatalogKey cache_dir catalog_theme
         catalog_theme_install_allowed catalog_theme_installed
+        catalog_themes_installed
         dynamic_theme_install_allowed execution_flag install_catalog_theme
         install_catalog_themes install_theme is_theme_package_name
-        render_catalog_theme render_selected_theme render_theme resumed_version
+        render_catalog_theme render_selected_theme render_theme
+        requested_catalog_themes resumed_version
         search_themes selected_catalog_theme_key selected_theme_name
         set_selected_catalog_theme set_selected_theme theme_catalog
     """,

@@ -26,9 +26,11 @@ from .theme_cache import (
     _cache_path as _cache_path,  # used by host projects
     cache_dir as cache_dir,
     catalog_theme_installed as catalog_theme_installed,
+    catalog_themes_installed as catalog_themes_installed,
     install_catalog_theme as install_catalog_theme,
     install_catalog_themes as install_catalog_themes,
     install_theme as install_theme,
+    requested_catalog_themes as requested_catalog_themes,
 )
 from .theme_catalog import (
     DEFAULT_THEME_CATALOG as DEFAULT_THEME_CATALOG,

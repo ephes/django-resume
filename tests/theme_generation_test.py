@@ -5,11 +5,13 @@ import shutil
 import time
 import json
 from concurrent.futures import ThreadPoolExecutor
+from io import StringIO
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from django.core.management import CommandError, call_command
 
 
 def seed(target, versions=None):
@@ -178,6 +180,87 @@ def test_successful_generation_is_complete_and_preserves_old_theme(cache, monkey
     themes.install_catalog_theme("flat")
     assert not prefixes[0].exists()  # no renderer owns it outside the shared lock
     assert_renders(monkeypatch, "new complete")
+
+
+@pytest.fixture
+def installed_themes(cache, monkeypatch):
+    """The command's npm calls after a first install of every enabled theme."""
+    from django_resume.formats.json_resume import theme_process
+
+    calls = []
+
+    def install(command, *, cwd, timeout):
+        calls.append((cwd / "node_modules").exists())
+        return fake_npm(command, cwd=cwd, timeout=timeout)
+
+    monkeypatch.setattr(theme_process, "run_process", install)
+    assert "Installed jsonresume-theme-flat@0.3.7" in run_install_command()
+    calls.clear()
+    return calls
+
+
+def run_install_command(*args):
+    out = StringIO()
+    call_command("install_json_resume_catalog_themes", *args, stdout=out)
+    return out.getvalue()
+
+
+def test_install_command_skips_themes_that_are_already_installed(
+    cache, installed_themes, monkeypatch
+):
+    generation = (cache / ".current").read_text()
+    monkeypatch.setattr(shutil, "which", lambda name: None)  # not even npm is needed
+
+    for keys in ((), ("flat",)):
+        assert "Already installed: jsonresume-theme-flat@0.3.7" in run_install_command(
+            *keys
+        )
+
+    assert installed_themes == []
+    assert (cache / ".current").read_text() == generation
+
+
+@pytest.mark.parametrize("outdated", ["theme", "renderer", "missing"])
+def test_install_command_installs_changed_or_missing_themes(
+    cache, settings, installed_themes, outdated
+):
+    from django_resume.formats.json_resume import theme_cache, themes
+
+    if outdated == "theme":
+        settings.DJANGO_RESUME_JSON_RESUME_THEME_CATALOG = [
+            {**entry, "version": "0.3.8"} if entry["key"] == "flat" else entry
+            for entry in themes.DEFAULT_THEME_CATALOG
+        ]
+    elif outdated == "renderer":
+        settings.DJANGO_RESUME_JSON_RESUME_RESUMED_VERSION = "7.0.1"
+    else:
+        active = theme_cache._active_generation(cache)
+        (active / "node_modules/jsonresume-theme-flat/package.json").unlink()
+
+    assert "Installed jsonresume-theme-flat@" in run_install_command()
+
+    assert installed_themes == [True]
+    assert themes.catalog_theme_installed(themes.catalog_theme("flat"))
+    assert "Already installed:" in run_install_command()
+
+
+def test_forced_install_replaces_damaged_packages(cache, installed_themes):
+    from django_resume.formats.json_resume import theme_cache, themes
+
+    themes.install_theme("jsonresume-theme-extra")
+    installed_themes.clear()
+    active = theme_cache._active_generation(cache)
+    (active / "node_modules/jsonresume-theme-flat/package.json").write_text("")
+    (active / "node_modules/jsonresume-theme-extra/index.js").write_text("damaged")
+    with pytest.raises(CommandError, match="Invalid JSON Resume cache manifest"):
+        run_install_command()
+
+    assert "Installed jsonresume-theme-flat@0.3.7" in run_install_command("--force")
+
+    assert installed_themes == [False]
+    packages = theme_cache._active_generation(cache) / "node_modules"
+    assert (packages / "jsonresume-theme-extra/package.json").exists()
+    assert not (packages / "jsonresume-theme-extra/index.js").exists()
 
 
 def _crash_installer(target, barrier, reached, unsafe):

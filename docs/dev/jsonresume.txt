@@ -431,7 +431,8 @@ stable local keys to package names, exact versions, display metadata, preview
 images, registry preview URLs, and enabled/disabled state. A checked-in default
 catalog provides an initial curated list, and deployments can replace it with
 ``DJANGO_RESUME_JSON_RESUME_THEME_CATALOG``. Operators install catalog themes
-with ``manage.py install_json_resume_catalog_themes``; catalog preview and
+with ``manage.py install_json_resume_catalog_themes``, which does nothing if the
+themes and the renderer are already there in the pinned versions; catalog preview and
 selection install the pinned package lazily only when
 ``DJANGO_RESUME_JSON_RESUME_ALLOW_CATALOG_THEME_INSTALL`` is enabled, and
 otherwise require the pinned version to be in the cache already. Every install
@@ -1571,10 +1572,16 @@ retired. A sync failure before replacement, including a staged directory
 that cannot be scanned, leaves the previous generation active. A failure after replacement raises ``ThemePublicationUncertain``:
 the new generation is visible, its durability is uncertain, and both old and
 new complete generations are retained. Inspect them during offline recovery
-or retry installation; do not interpret this diagnostic as an uninstalled theme.
+or repeat the installation with ``--force``; do not interpret this diagnostic as an uninstalled theme.
 The next successful install removes retired and incomplete ``generation-*``
 directories while holding the lock, after all previous renders have finished.
 Allow disk space for a complete additional npm tree and crash leftovers.
+
+An install copies the packages that are already there, and npm does not repair
+damaged files in them. ``install_json_resume_catalog_themes --force`` copies only
+``package.json`` and the lock file, so npm fetches every package again, including
+themes installed outside the catalog. Their versions come from these two files; the
+check before publication only requires that they are there.
 
 Legacy caches with ``node_modules`` directly in the cache root remain readable
 until the first successful generation install. That install copies the legacy

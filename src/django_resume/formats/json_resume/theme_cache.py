@@ -12,6 +12,7 @@ import shutil
 import stat
 import tempfile
 import time
+from collections.abc import Sequence
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -40,12 +41,9 @@ _COPY_MAX_DEPTH = 64
 
 _COPY_TIMEOUT = 30.0
 
-_GENERATION_SOURCES = (
-    "node_modules",
-    "package.json",
-    "package-lock.json",
-    "npm-shrinkwrap.json",
-)
+_GENERATION_MANIFESTS = ("package.json", "package-lock.json", "npm-shrinkwrap.json")
+
+_GENERATION_SOURCES = ("node_modules", *_GENERATION_MANIFESTS)
 
 
 def _cache_path() -> Path:
@@ -107,8 +105,13 @@ def theme_cache_lock():
 
 def catalog_theme_installed(entry: ThemeCatalogEntry) -> bool:
     """Return whether the pinned catalog version and ``resumed`` are in the cache."""
+    return catalog_themes_installed([entry])
+
+
+def catalog_themes_installed(entries: Sequence[ThemeCatalogEntry]) -> bool:
+    """Return whether one generation has all pinned versions and ``resumed``."""
     with theme_cache_lock() as target:
-        return generation_has_catalog_theme(target, entry)
+        return all(generation_has_catalog_theme(target, entry) for entry in entries)
 
 
 def generation_has_catalog_theme(target: Path, entry: ThemeCatalogEntry) -> bool:
@@ -157,10 +160,10 @@ def install_catalog_theme(key: str, *, timeout: float = 90.0) -> ThemeCatalogEnt
     return entry
 
 
-def install_catalog_themes(
-    keys: list[str] | None = None, *, timeout: float = 300.0
+def requested_catalog_themes(
+    keys: list[str] | None = None,
 ) -> tuple[ThemeCatalogEntry, ...]:
-    """Install several pinned catalog themes (all enabled ones by default)."""
+    """Return the catalog themes for the keys (all enabled ones by default)."""
     if keys:
         entries = tuple(catalog_theme(key) for key in keys)
     else:
@@ -169,20 +172,35 @@ def install_catalog_themes(
         raise JsonResumeThemeError(
             "The JSON Resume theme catalog has no enabled themes"
         )
+    return entries
+
+
+def install_catalog_themes(
+    keys: list[str] | None = None, *, timeout: float = 300.0, rebuild: bool = False
+) -> tuple[ThemeCatalogEntry, ...]:
+    """Install several pinned catalog themes (all enabled ones by default).
+
+    ``rebuild`` fetches every installed package again instead of copying it.
+    """
+    entries = requested_catalog_themes(keys)
     _install_theme_packages(
-        [f"{entry.package}@{entry.version}" for entry in entries], timeout=timeout
+        [f"{entry.package}@{entry.version}" for entry in entries],
+        timeout=timeout,
+        rebuild=rebuild,
     )
     return entries
 
 
-def _install_theme_packages(packages: list[str], *, timeout: float) -> None:
+def _install_theme_packages(
+    packages: list[str], *, timeout: float, rebuild: bool = False
+) -> None:
     theme_process.process_limits(timeout)
     npm = shutil.which("npm")
     if npm is None:
         raise JsonResumeThemeError("npm is required to install JSON Resume themes")
     with theme_cache_lock() as current:
         root = cache_dir()
-        required = _generation_requirements(current)
+        required = _generation_requirements(current, any_version=rebuild)
         theme_files.check_cache_authority()
         for spec in [f"resumed@{resumed_version()}", *packages]:
             name, separator, version = spec.rpartition("@")
@@ -198,7 +216,10 @@ def _install_theme_packages(packages: list[str], *, timeout: float) -> None:
         published = False
         try:
             # Copy, never hard-link: npm may mutate any file in its prefix.
-            _copy_generation(current, staged)
+            # A rebuild keeps only the manifest and the lock file: npm does not
+            # repair damaged files of a package that is already there.
+            sources = _GENERATION_MANIFESTS if rebuild else _GENERATION_SOURCES
+            _copy_generation(current, staged, sources)
             # Never run npm lifecycle scripts as the web server user.
             command = [
                 npm,
@@ -277,7 +298,9 @@ def _active_generation(root: Path) -> Path:
     return target
 
 
-def _generation_requirements(target: Path) -> dict[str, str | None]:
+def _generation_requirements(
+    target: Path, *, any_version: bool = False
+) -> dict[str, str | None]:
     manifest = target / "package.json"
     data = _read_manifest(manifest)
     if data is None:
@@ -292,7 +315,10 @@ def _generation_requirements(target: Path) -> dict[str, str | None]:
             for name in dependencies
         ):
             raise ValueError("invalid package name")
-        return {name: _installed_package_version(target, name) for name in dependencies}
+        return {
+            name: None if any_version else _installed_package_version(target, name)
+            for name in dependencies
+        }
     except (ValueError, AttributeError) as exc:
         raise JsonResumeThemeError("Invalid JSON Resume cache manifest") from exc
 
@@ -308,7 +334,7 @@ def _verify_generation(target: Path, required: dict[str, str | None]) -> None:
             )
 
 
-def _copy_generation(current: Path, staged: Path) -> None:
+def _copy_generation(current: Path, staged: Path, names: Sequence[str]) -> None:
     deadline = time.monotonic() + _COPY_TIMEOUT
 
     def check() -> None:
@@ -390,7 +416,7 @@ def _copy_generation(current: Path, staged: Path) -> None:
             if total > _COPY_MAX_BYTES:
                 raise JsonResumeThemeError("Theme generation copy budget exceeded")
 
-        for name in _GENERATION_SOURCES:
+        for name in names:
             source = current / name
             if source.is_symlink():
                 raise JsonResumeThemeError("Redirected JSON Resume cache source")
