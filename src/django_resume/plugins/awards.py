@@ -1,8 +1,10 @@
 from typing import Type, Any
 
 from django import forms
+from django.utils.translation import gettext_noop
 
 from .base import ListPlugin, PositionedItemFormMixin, ListInline, ContextDict
+from ..formats.document.content import Entry, Section, section_title, plain_line
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -44,7 +46,10 @@ class AwardsItemForm(PositionedItemFormMixin, forms.Form):
 
 class AwardsFlatForm(forms.Form):
     title = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=50, initial="Awards"
+        widget=forms.TextInput(),
+        required=False,
+        max_length=50,
+        initial=gettext_noop("Awards"),
     )
 
     @staticmethod
@@ -145,6 +150,27 @@ class AwardsPlugin(ListPlugin):
                 for item in items
             ]
         }
+
+    def get_document_section(self, resume) -> Section:
+        data = self.get_data(resume)
+        entries = [
+            Entry(
+                id=item.get("id", ""),
+                title=item.get("title", ""),
+                subtitle=", ".join(
+                    filter(
+                        None,
+                        (
+                            plain_line(item.get("awarder")),
+                            plain_line(item.get("project")),
+                        ),
+                    )
+                ),
+                period=item.get("year", ""),
+            )
+            for item in self.items_ordered_by_position(data.get("items", []))
+        ]
+        return Section(title=section_title(self, data), entries=entries)
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": AwardsJsonResumeAdapter()}

@@ -24,6 +24,19 @@ urlpatterns = [
     # resumes (non-page routes)
     path("", views.resume_list, name="list"),
     path("json-resume/import/", views.import_json_resume, name="json-resume-import"),
+    path(
+        "snapshots/<int:pk>/docx/",
+        views.download_snapshot,
+        {"extension": "docx"},
+        name="snapshot-docx",
+    ),
+    path(
+        "snapshots/<int:pk>/pdf/",
+        views.download_snapshot,
+        {"extension": "pdf"},
+        name="snapshot-pdf",
+    ),
+    path("snapshots/<int:pk>/delete/", views.delete_snapshot, name="snapshot-delete"),
     path("<slug:slug>/delete/", views.resume_delete, name="delete"),
     path("<slug:slug>/json-resume/", views.export_json_resume, name="json-resume"),
     path(

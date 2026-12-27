@@ -82,3 +82,23 @@ msgstr "Kontakt"
 #: templates/django_resume/plugins/timelines/editorial/item.html
 msgid "Clients:"
 msgstr "Kunden:"
+
+#: plugins/skills.py
+msgid "Skills"
+msgstr "Kenntnisse"
+
+#: plugins/timelines.py
+msgid "Timeline"
+msgstr "Werdegang"
+
+#: plugins/languages.py
+msgid "Languages"
+msgstr "Sprachen"
+
+#: plugins/projects.py
+msgid "Projects"
+msgstr "Projekte"
+
+#: plugins/awards.py
+msgid "Awards"
+msgstr "Auszeichnungen"

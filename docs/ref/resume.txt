@@ -100,6 +100,36 @@ Properties
       A string representing the current theme’s name, e.g. ``"plain"``,
       ``"dark"``, etc. Defaults to ``"plain"`` if no plugin data is found.
 
+Frozen versions
+===============
+
+.. class:: ResumeSnapshot
+
+   A frozen version of a resume, created with
+   ``django_resume.snapshots.create_snapshot`` (see :doc:`../guide/usage`). It can
+   be deleted but not changed: ``save()`` on a stored snapshot and ``update()``
+   raise ``TypeError``.
+
+   .. attribute:: resume
+
+      The source resume, or ``None`` after it was deleted.
+
+   .. attribute:: owner
+
+      The owner of the resume at that time. Snapshots are deleted with the user.
+
+   .. attribute:: label
+
+      A name for the owner's list. It never appears in a file.
+
+   .. attribute:: content
+
+      The printable content as JSON. Its structure is internal.
+
+   .. attribute:: created
+
+      When the version was frozen.
+
 Methods
 =======
 

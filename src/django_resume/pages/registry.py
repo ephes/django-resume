@@ -32,6 +32,9 @@ RESERVED_PAGE_URL_NAMES = frozenset(
         "json-resume-theme-preview",
         "json-resume-theme-use",
         "json-resume-rendered",
+        "snapshot-docx",
+        "snapshot-pdf",
+        "snapshot-delete",
         "cv-redirect",
     }
 )

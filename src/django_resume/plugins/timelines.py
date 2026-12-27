@@ -1,9 +1,15 @@
 from typing import Type, Any, cast
 
 from django import forms
+from django.utils.translation import gettext_noop
 from django.http import HttpRequest
 
-from .badges import BadgesField, display_badges, editor_badges_json
+from .badges import (
+    BadgesField,
+    display_badges,
+    editor_badges_json,
+    without_initial_badges,
+)
 
 from .base import (
     ListPlugin,
@@ -17,6 +23,7 @@ from .base import (
 from ..theme_names import is_valid_theme_name
 from .descriptions import DescriptionField, prepare_description, render_description
 from ..markdown import safe_link_url
+from ..formats.document.content import Entry, Section, period, section_title
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.dates import is_valid_resume_date
@@ -195,7 +202,10 @@ class TimelineItemForm(PositionedItemFormMixin, forms.Form):
 
 class TimelineFlatForm(forms.Form):
     title = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=50, initial="Timeline"
+        widget=forms.TextInput(),
+        required=False,
+        max_length=50,
+        initial=gettext_noop("Timeline"),
     )
 
     @staticmethod
@@ -271,6 +281,26 @@ class TimelineMixin:
         if notes:
             facts["badge_notes"] = notes
         return facts
+
+    def get_document_section(self, resume) -> Section:
+        list_plugin = cast(ListPlugin, self)
+        data = list_plugin.get_data(resume)
+        items = list_plugin.items_ordered_by_position(
+            data.get("items", []), reverse=list_plugin.sort_by_reverse_position
+        )
+        entries = [
+            Entry(
+                id=item.get("id", ""),
+                title=item.get("company_name", ""),
+                subtitle=item.get("role", ""),
+                url=item.get("company_url", ""),
+                period=period(item.get("start"), item.get("end")),
+                text=item.get("description", ""),
+                tags=without_initial_badges(item.get("badges"), TimelineItemForm),
+            )
+            for item in items
+        ]
+        return Section(title=section_title(list_plugin, data), entries=entries)
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": TimelineJsonResumeAdapter()}

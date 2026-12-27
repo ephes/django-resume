@@ -1,8 +1,10 @@
 from typing import Type
 
 from django import forms
+from django.utils.translation import gettext_noop
 
 from .base import ListPlugin, ListItemFormMixin, ListInline, ContextDict
+from ..formats.document.content import Entry, Section, section_title
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -92,7 +94,10 @@ class LanguagesItemForm(ListItemFormMixin, forms.Form):
 
 class LanguagesFlatForm(forms.Form):
     title = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=50, initial="Languages"
+        widget=forms.TextInput(),
+        required=False,
+        max_length=50,
+        initial=gettext_noop("Languages"),
     )
 
     @staticmethod
@@ -189,6 +194,18 @@ class LanguagesPlugin(ListPlugin):
                 for item in items
             ]
         }
+
+    def get_document_section(self, resume) -> Section:
+        data = self.get_data(resume)
+        entries = [
+            Entry(
+                id=item.get("id", ""),
+                title=item.get("name", ""),
+                subtitle=item.get("note", ""),
+            )
+            for item in self.items_ordered_by_position(data.get("items", []))
+        ]
+        return Section(title=section_title(self, data), entries=entries, inline=True)
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": LanguagesJsonResumeAdapter()}

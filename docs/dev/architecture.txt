@@ -49,6 +49,21 @@ JSON Resume documents
    Turns a parsed document into planned plugin data and is the only writer of
    imported resumes (:doc:`jsonresume`).
 
+Word and PDF documents
+----------------------
+
+``snapshots.py``
+   The public functions: freeze a version of a resume, list what can be selected,
+   write the files.
+
+``formats/document/content.py``
+   Turns the sections of the plugins into the frozen content. Everything that must
+   not be in a file is dropped here, before anything is stored.
+
+``formats/document/docx.py`` and ``formats/document/pdf.py``
+   Write that content, and nothing else, as a file. Word files are written with the
+   standard library, PDF files with ReportLab from the ``pdf`` extra.
+
 JSON Resume themes
 ------------------
 

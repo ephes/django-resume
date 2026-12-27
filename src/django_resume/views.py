@@ -8,6 +8,7 @@ from django.db import IntegrityError, router, transaction
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect, render, get_object_or_404
 from django.urls import reverse
+from django.utils.http import content_disposition_header
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.cache import never_cache
 
@@ -59,7 +60,14 @@ from .formats.json_resume.themes import (
 )
 from .interchange.coordinator import PathConflictError
 from .forms import JsonResumeImportForm, ResumeForm
-from .models import Resume
+from .models import Resume, ResumeSnapshot
+from .snapshots import (
+    UnsupportedCharactersError,
+    pdf_available,
+    snapshot_docx,
+    snapshot_filename,
+    snapshot_pdf,
+)
 
 
 def _resume_list_context(request: HttpRequest, **extra: Any) -> dict[str, Any]:
@@ -68,6 +76,8 @@ def _resume_list_context(request: HttpRequest, **extra: Any) -> dict[str, Any]:
         "request": request,
         "is_editable": True,  # needed to include edit styles in the base
         "resumes": Resume.objects.filter(owner=request.user),
+        "snapshots": ResumeSnapshot.objects.filter(owner=request.user).defer("content"),
+        "snapshot_pdf_available": pdf_available(),
         "form": ResumeForm(),
         "import_form": JsonResumeImportForm(),
     }
@@ -380,6 +390,57 @@ def export_json_resume(request: HttpRequest, slug: str) -> HttpResponse:
     response["Content-Disposition"] = f'attachment; filename="{resume.slug}.json"'
     response["Cache-Control"] = "private, no-store"
     return response
+
+
+SNAPSHOT_WRITERS = {
+    "docx": (
+        snapshot_docx,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    "pdf": (snapshot_pdf, "application/pdf"),
+}
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET"])
+def download_snapshot(request: HttpRequest, pk: int, extension: str) -> HttpResponse:
+    """Download one owned resume snapshot as a Word or PDF file."""
+    database = router.db_for_write(ResumeSnapshot)
+    snapshot = (
+        ResumeSnapshot.objects.using(database)
+        .filter(pk=pk, owner_id=request.user.pk)
+        .first()
+    )
+    if snapshot is None or (extension == "pdf" and not pdf_available()):
+        return HttpResponse(status=404)
+    write, content_type = SNAPSHOT_WRITERS[extension]
+    try:
+        payload = write(snapshot)
+    except UnsupportedCharactersError as exc:
+        return HttpResponse(
+            str(exc), content_type="text/plain; charset=utf-8", status=422
+        )
+    response = HttpResponse(payload, content_type=content_type)
+    response["Content-Disposition"] = str(
+        content_disposition_header(True, snapshot_filename(snapshot, extension))
+    )
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+@login_required
+@require_http_methods(["DELETE"])
+def delete_snapshot(request: HttpRequest, pk: int) -> HttpResponse:
+    """Delete one owned resume snapshot."""
+    database = router.db_for_write(ResumeSnapshot)
+    deleted, _ = (
+        ResumeSnapshot.objects.using(database)
+        .filter(pk=pk, owner_id=request.user.pk)
+        .delete()
+    )
+    # 200 instead of 204 for htmx compatibility
+    return HttpResponse(status=200 if deleted else 404)
 
 
 def _theme_selector_response(

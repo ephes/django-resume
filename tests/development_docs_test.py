@@ -53,6 +53,7 @@ def test_contributor_setup_installs_hooks():
         "models.py",
         "migrations/0001_initial.py",
         "templates/django_resume/pages/plain/resume_cv.html",
+        "formats/document/fonts/LiberationSans-Regular.ttf",
     ],
 )
 def test_release_artifact_check(tmp_path, monkeypatch, missing, broken_format):
@@ -61,6 +62,7 @@ def test_release_artifact_check(tmp_path, monkeypatch, missing, broken_format):
         "models.py",
         "migrations/0001_initial.py",
         "templates/django_resume/pages/plain/resume_cv.html",
+        "formats/document/fonts/LiberationSans-Regular.ttf",
     ]
     dist = tmp_path / "dist"
     dist.mkdir()

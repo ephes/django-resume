@@ -22,6 +22,14 @@ Installation
 
        python -m pip install django-resume
 
+   To write frozen versions of a resume as PDF files, install the ``pdf`` extra
+   instead. It adds ReportLab, which needs no system packages. Without it,
+   everything else works, including Word files:
+
+   .. code-block:: sh
+
+       python -m pip install "django-resume[pdf]"
+
 2. Add django-resume to your ``INSTALLED_APPS``:
 
    .. code-block:: python

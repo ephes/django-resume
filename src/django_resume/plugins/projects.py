@@ -1,9 +1,15 @@
 from typing import Type, cast, Any
 
 from django import forms
+from django.utils.translation import gettext_noop
 from django.http import HttpRequest
 
-from .badges import BadgesField, display_badges, editor_badges_json
+from .badges import (
+    BadgesField,
+    display_badges,
+    editor_badges_json,
+    without_initial_badges,
+)
 
 from .base import (
     ListPlugin,
@@ -14,6 +20,7 @@ from .base import (
 
 from .descriptions import DescriptionField, prepare_description, render_description
 from ..markdown import safe_link_url
+from ..formats.document.content import Entry, Section, section_title
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import (
@@ -73,7 +80,10 @@ class ProjectItemForm(PositionedItemFormMixin, forms.Form):
 
 class ProjectFlatForm(forms.Form):
     title = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=50, initial="Projects"
+        widget=forms.TextInput(),
+        required=False,
+        max_length=50,
+        initial=gettext_noop("Projects"),
     )
 
     @staticmethod
@@ -225,6 +235,20 @@ class ProjectsPlugin(ListPlugin):
         if notes:
             facts["badge_notes"] = notes
         return facts
+
+    def get_document_section(self, resume) -> Section:
+        data = self.get_data(resume)
+        entries = [
+            Entry(
+                id=item.get("id", ""),
+                title=item.get("title", ""),
+                url=item.get("url", ""),
+                text=item.get("description", ""),
+                tags=without_initial_badges(item.get("badges"), ProjectItemForm),
+            )
+            for item in self.items_ordered_by_position(data.get("items", []))
+        ]
+        return Section(title=section_title(self, data), entries=entries)
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": ProjectsJsonResumeAdapter()}

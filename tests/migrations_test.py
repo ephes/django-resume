@@ -10,6 +10,14 @@ BEFORE = [("django_resume", "0002_resume_integration_data")]
 AFTER = [("django_resume", "0003_education_list_items")]
 
 
+@pytest.fixture(autouse=True)
+def restore_latest_migration(transactional_db):
+    """Later tests need the tables of all migrations again."""
+    yield
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 def migrate(targets):
     executor = MigrationExecutor(connection)
     executor.loader.build_graph()

@@ -39,6 +39,36 @@
       </li>
     {% endfor %}
   </ul>
+  {% if snapshots %}
+    <h3>Frozen versions</h3>
+    <ul id="snapshot-list" class="deletable-ul">
+      {% for snapshot in snapshots %}
+        <li id="snapshot-{{ snapshot.pk }}" class="deletable-li resume-overview-row">
+          <span class="resume-row-content">
+            <span class="resume-row-name">{{ snapshot.label }} ({{ snapshot.created|date:"Y-m-d H:i" }}):</span>
+            <a class="underlined resume-nav-link" href="{% url 'django_resume:snapshot-docx' snapshot.pk %}">Word</a>
+            {% if snapshot_pdf_available %}
+              <span class="resume-nav-separator">|</span>
+              <a class="underlined resume-nav-link" href="{% url 'django_resume:snapshot-pdf' snapshot.pk %}">PDF</a>
+            {% endif %}
+          </span>
+          <button
+            class="resume-delete-button"
+            type="button"
+            aria-label="Delete frozen version {{ snapshot.label }}"
+            hx-delete="{% url 'django_resume:snapshot-delete' snapshot.pk %}"
+            hx-target="#snapshot-{{ snapshot.pk }}"
+            hx-swap="delete"
+            hx-confirm="Delete this frozen version?"
+          >
+            <svg class="edit-icon-small">
+              <use href="#delete"></use>
+            </svg>
+          </button>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
   <hr/>
   <div class="stack">
     <h3>Create a new resume</h3>

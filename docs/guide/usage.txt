@@ -178,6 +178,66 @@ label and the original, unescaped destination; they must escape the destination
 when inserting it into HTML. The final sanitizer continues to refuse unsafe
 schemes for built-in and custom handlers.
 
+Freezing a version as Word and PDF
+----------------------------------
+
+A snapshot is a frozen version of a resume. It keeps the printable content as it
+is now: later changes to the resume do not affect it, and it stays when the
+resume is deleted. Create it in Python:
+
+.. code-block:: python
+
+   from django_resume.snapshots import (
+       create_snapshot,
+       snapshot_choices,
+       snapshot_docx,
+       snapshot_pdf,
+   )
+
+   snapshot_choices(resume)
+   # {"projects": {"title": "Projects", "entries": {"id-1": "Teapot atlas"}},
+   #  "skills": {"title": "Skills", "entries": {"Python": "Python"}}, ...}
+
+   snapshot = create_snapshot(
+       resume,
+       selection={"about": None, "projects": ["id-1"], "skills": ["Python"]},
+       label="Short version",
+   )
+   word_bytes = snapshot_docx(snapshot)
+   pdf_bytes = snapshot_pdf(snapshot)
+
+Without a ``selection`` the snapshot holds all sections. With one, it holds only
+the sections named there: completely for ``None``, otherwise the entries with the
+given IDs. A section that is not named is left out. Unknown sections or IDs, and
+an ID that two entries share, raise ``SelectionError`` and nothing is created.
+Name, tagline and contact details are always included. The order is that of the
+plain CV page.
+
+A snapshot stores only what the files print. Entries left out, item IDs, CV access
+tokens, the cover letter, images, and the name and slug of the resume are not part
+of it. ``label`` is stored beside the content, defaults to the name of the resume
+and is shown only to the owner. Files are named after the person. A ``token``
+parameter is removed from links, so a pasted CV access link does not open the CV. Texts you wrote
+are not searched: if a chosen entry mentions another one, the mention stays.
+
+Both files are A4 pages with one column of real text, headings and lists in
+reading order and no tables or images, so programs that read resumes can process
+them. The same snapshot gives the same bytes as long as django-resume and its
+dependencies stay the same; the PDF therefore carries a fixed creation date
+(2000-01-01). Links are kept if they are absolute web or mail addresses. Section
+titles without a stored text use the resume language. A description above the
+Markdown limit is refused with ``ValueError``.
+
+PDF files need the ``pdf`` extra (see :doc:`installation`); without it
+``snapshot_pdf`` raises ``ImproperlyConfigured`` and ``pdf_available()`` returns
+``False``. The embedded font, Liberation Sans, covers Latin, Greek and Cyrillic
+text. For other characters, such as emoji, ``snapshot_pdf`` raises
+``UnsupportedCharactersError`` and names them instead of leaving gaps. Word files
+have no such limit.
+
+The resume overview lists your frozen versions with their downloads and a delete
+button. Only the owner can open or delete them, regardless of CV access tokens.
+
 Exporting to JSON Resume
 ------------------------
 
@@ -501,7 +561,8 @@ as an error. The command prints the deletion count when the transaction on the
 write database commits. If it runs inside an outer transaction, the receipt
 waits for that transaction's commit and is discarded on rollback. The preview
 reports its count immediately. The confirmed command deletes all resumes
-present when it runs, including any added after the preview.
+present when it runs, including any added after the preview. Frozen versions
+stay; they are deleted with their owner or one by one in the resume overview.
 
 Concurrent plugin edits
 -----------------------

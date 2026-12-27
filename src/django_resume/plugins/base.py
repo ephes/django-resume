@@ -73,6 +73,7 @@ class ItemIdConverter(StringConverter):
 register_converter(ItemIdConverter, "django_resume_item_id")
 
 if TYPE_CHECKING:
+    from ..formats.document.content import Section
     from ..interchange.protocols import ExportAdapter, ImportAdapter
 
 
@@ -620,6 +621,10 @@ class PluginMethodsMixin:
     def get_import_adapters(self) -> dict[str, "ImportAdapter"]:
         """Map of format id -> import adapter. Default: none."""
         return {}
+
+    def get_document_section(self, resume: Resume) -> "Section | None":
+        """The part of this plugin in Word and PDF documents. Default: none."""
+        return None
 
 
 class SimplePlugin(PluginMethodsMixin):

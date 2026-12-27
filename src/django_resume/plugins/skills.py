@@ -1,4 +1,5 @@
 from django import forms
+from django.utils.translation import gettext as _
 
 from .base import SimplePlugin
 from .badges import (
@@ -8,6 +9,7 @@ from .badges import (
     editor_badges_json,
     validate_badges as validate_skill_badges,
 )
+from ..formats.document.content import Entry, Section
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -134,6 +136,12 @@ class SkillsPlugin(SimplePlugin):
     def get_structured_data(self, resume) -> dict:
         data = self.get_data(resume)
         return {"skills": display_badges(data.get("badges"))}
+
+    def get_document_section(self, resume) -> Section:
+        # A skill has no ID; its text selects it.
+        skills = dict.fromkeys(self.get_structured_data(resume)["skills"])
+        entries = [Entry(id=skill, title=skill) for skill in skills if skill.strip()]
+        return Section(title=_("Skills"), entries=entries, inline=True)
 
     def get_context(self, *args, **kwargs) -> dict:
         context = super().get_context(*args, **kwargs)

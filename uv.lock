@@ -458,6 +458,12 @@ dependencies = [
     { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
+[package.optional-dependencies]
+pdf = [
+    { name = "reportlab", version = "5.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "reportlab", version = "5.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "coverage", marker = "python_full_version >= '3.11.5'" },
@@ -467,10 +473,12 @@ dev = [
     { name = "llm", marker = "python_full_version >= '3.11.5'" },
     { name = "llm-claude-3", marker = "python_full_version >= '3.11.5'" },
     { name = "mypy", marker = "python_full_version >= '3.11.5'" },
+    { name = "pypdf", marker = "python_full_version >= '3.11.5'" },
     { name = "pytest", marker = "python_full_version >= '3.11.5'" },
     { name = "pytest-django", marker = "python_full_version >= '3.11.5'" },
     { name = "pytest-mock", marker = "python_full_version >= '3.11.5'" },
     { name = "pytest-playwright", marker = "python_full_version >= '3.11.5'" },
+    { name = "reportlab", version = "5.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11.5'" },
     { name = "rich", marker = "python_full_version >= '3.11.5'" },
     { name = "ruff", marker = "python_full_version >= '3.11.5'" },
 ]
@@ -491,7 +499,9 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "nh3", specifier = ">=0.3.3" },
     { name = "pillow", specifier = ">=12.2.0" },
+    { name = "reportlab", marker = "extra == 'pdf'", specifier = ">=4.4" },
 ]
+provides-extras = ["pdf"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -502,10 +512,12 @@ dev = [
     { name = "llm", marker = "python_full_version >= '3.11.5'" },
     { name = "llm-claude-3", marker = "python_full_version >= '3.11.5'" },
     { name = "mypy", marker = "python_full_version >= '3.11.5'", specifier = ">=1" },
+    { name = "pypdf", marker = "python_full_version >= '3.11.5'", specifier = ">=6" },
     { name = "pytest", marker = "python_full_version >= '3.11.5'", specifier = ">=8" },
     { name = "pytest-django", marker = "python_full_version >= '3.11.5'", specifier = ">=4" },
     { name = "pytest-mock", marker = "python_full_version >= '3.11.5'", specifier = ">=3.14.0" },
     { name = "pytest-playwright", marker = "python_full_version >= '3.11.5'", specifier = ">=0.5" },
+    { name = "reportlab", marker = "python_full_version >= '3.11.5'", specifier = ">=4.4" },
     { name = "rich", marker = "python_full_version >= '3.11.5'", specifier = ">=14" },
     { name = "ruff", marker = "python_full_version >= '3.11.5'", specifier = ">=0.11" },
 ]
@@ -1748,6 +1760,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pypdf"
+version = "7.4.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/eb/29d0fc2724ebf0d78be78e6d3f48b2eb3bb44440136b666a0becc2ce99b9/pypdf-7.4.2.tar.gz", hash = "sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59", size = 7301874, upload-time = "2026-12-19T09:25:11.256Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl", hash = "sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7", size = 441183, upload-time = "2026-12-19T09:25:08.781Z" },
+]
+
+[[package]]
 name = "pyreadline3"
 version = "3.5.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1934,6 +1955,40 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/22/f5/df4e9027acead3ecc63e50fe1e36aca1523e1719559c499951bb4b53188f/referencing-0.37.0.tar.gz", hash = "sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8", size = 78036, upload-time = "2025-10-13T15:30:48.871Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2c/58/ca301544e1fa93ed4f80d724bf5b194f6e4b945841c5bfd555878eea9fcb/referencing-0.37.0-py3-none-any.whl", hash = "sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231", size = 26766, upload-time = "2025-10-13T15:30:47.625Z" },
+]
+
+[[package]]
+name = "reportlab"
+version = "5.1.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11'",
+]
+dependencies = [
+    { name = "charset-normalizer" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/89/22/c18474be40b9bbb52fdb7051177d4d25f1ea59fada17eb181026411e93b1/reportlab-5.1.0.tar.gz", hash = "sha256:6878200464527e87672d19e9f7cfc6bb890e3a6931e74ac6a1a8d1754aa55671", size = 4109612, upload-time = "2026-10-22T07:26:43.307Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4a/3c/bf68d44f160b44685fc714f746a954c71d0091b3dc4fd3c8670154b44841/reportlab-5.1.0-py3-none-any.whl", hash = "sha256:59fdbaec5efe437095ad1d7292ec9a271c8ca2d3ec75e889c6e61400929b90df", size = 2018647, upload-time = "2026-10-22T07:26:40.754Z" },
+]
+
+[[package]]
+name = "reportlab"
+version = "5.2.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.12'",
+    "python_full_version >= '3.11.5' and python_full_version < '3.12'",
+    "python_full_version >= '3.11' and python_full_version < '3.11.5'",
+]
+dependencies = [
+    { name = "charset-normalizer" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9c/61/0144d3b836aeb225809b3ba98197f5f6c5e8a0241ea31fd8fc5c593ff0a3/reportlab-5.2.0.tar.gz", hash = "sha256:4bb927fdabbff6ec52d4cdf53a2668388c5a9261e509797782772c9cd25a1da2", size = 3791267, upload-time = "2026-12-22T12:24:48.456Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/aa/4816e6962bf88ec5c73185a5bd2b5185cfe76c1768c26ab2977e46950064/reportlab-5.2.0-py3-none-any.whl", hash = "sha256:f4a845887546f3df3fe67b5efc48742daa3bf5540a756921e1e3253f0cd70629", size = 2018195, upload-time = "2026-12-22T12:24:46.576Z" },
 ]
 
 [[package]]

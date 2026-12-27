@@ -106,6 +106,40 @@ implements ``export(facts) -> AdapterExport`` returning ``contributions``
 (``(pointer, value)`` pairs, each pointer one of ``owned_paths``) and ``notes``
 (dropped fields or other diagnostics surfaced in the export report).
 
+Word and PDF documents
+======================
+
+``get_document_section(resume) -> Section | None`` returns what a plugin
+contributes to the files of a frozen version (see "Freezing a version as Word and
+PDF" in :doc:`../guide/usage`). The base classes return ``None``: a custom plugin
+without this method does not appear there. Sections of custom plugins follow the
+built-in ones.
+
+.. code-block:: python
+
+   from django_resume.formats.document.content import Entry, Section
+
+   def get_document_section(self, resume):
+       data = self.get_data(resume)
+       return Section(
+           title="Certifications",
+           entries=[
+               Entry(
+                   id=item["id"],
+                   title=item["name"],
+                   subtitle=item["organization"],
+                   period=item["issue_date"],
+               )
+               for item in self.items_ordered_by_position(data.get("items", []))
+           ],
+       )
+
+An ``Entry`` has the fields ``id``, ``title``, ``subtitle``, ``url``, ``period``,
+``text`` (Markdown) and ``tags``. The ``id`` is what a selection names and is never
+printed. A ``Section`` can have a Markdown ``text`` of its own; it is printed
+whenever the section is selected, so do not repeat entries in it. With
+``inline=True`` the entries become one comma-separated line.
+
 Import hooks
 ============
 

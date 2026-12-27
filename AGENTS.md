@@ -74,5 +74,7 @@ CI (`.github/workflows/ci.yml`) is manual-only (`workflow_dispatch`).
   that revision under the existing writer transaction and return 409 on conflict.
   Delete URLs use their own `delete_revision` query parameter (htmx appends
   the enclosing form's `edit_revision` to DELETE query strings).
+- Word and PDF files print only frozen snapshot content. Drop tokens, item IDs and
+  entries left out in `formats/document/content.py`, before the content is stored.
 - Owner artifact and inline responses must explicitly disable shared caching.
 - Regression fixtures use synthetic resumes and temporary/in-memory storage.

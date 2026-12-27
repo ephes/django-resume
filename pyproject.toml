@@ -12,6 +12,11 @@ dependencies = [
     "pillow>=12.2.0",
 ]
 
+[project.optional-dependencies]
+pdf = [
+    "reportlab>=4.4",
+]
+
 [project.urls]
 Documentation = "https://django-resume.readthedocs.io/en/latest/"
 Source = "https://github.com/ephes/django-resume"
@@ -63,10 +68,12 @@ dev = [
     "llm",                              # generate plugins from prompts
     "llm-claude-3",                     # llm plugin for anthropic models
     "mypy>=1",
+    "pypdf>=6",                         # read generated PDF files in tests
     "pytest>=8",
     "pytest-django>=4",
     "pytest-playwright>=0.5",
     "pytest-mock>=3.14.0",
+    "reportlab>=4.4",                   # the ``pdf`` extra
     "rich>=14",
     "ruff>=0.11",
 ]

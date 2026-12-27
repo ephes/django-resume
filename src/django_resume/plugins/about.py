@@ -6,6 +6,7 @@ from ..markdown import (
     markdown_to_html,
     markdown_to_plain_text,
 )
+from ..formats.document.content import Section, plain_line
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 
@@ -96,6 +97,10 @@ class AboutPlugin(SimplePlugin):
     def get_structured_data(self, resume) -> dict:
         data = self.get_data(resume)
         return {"summary": data.get("text", ""), "title": data.get("title", "")}
+
+    def get_document_section(self, resume) -> Section:
+        data = self.get_data(resume)
+        return Section(title=plain_line(data.get("title")), text=data.get("text", ""))
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": AboutJsonResumeAdapter()}

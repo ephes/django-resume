@@ -138,6 +138,39 @@ reference):
       assert response.status_code == 200
 
 
+``download_snapshot(request, pk, extension)``
+---------------------------------------------
+.. function:: download_snapshot(request: HttpRequest, pk: int, extension: str) -> HttpResponse
+
+   Downloads a frozen version of a resume as a Word or PDF file.
+
+   **URL names**: ``django_resume:snapshot-docx``, ``django_resume:snapshot-pdf``
+   **Methods**: ``GET``
+   **Requires**: Authentication (via :func:`django.contrib.auth.decorators.login_required`)
+
+   **Behavior**:
+
+   - Returns 404 unless the current user owns the snapshot, and for PDF files if
+     the ``pdf`` extra is not installed.
+   - Returns 422 and names the characters if the PDF font lacks a glyph.
+   - Responses are never cached (``Cache-Control: private, no-store``).
+
+
+``delete_snapshot(request, pk)``
+--------------------------------
+.. function:: delete_snapshot(request: HttpRequest, pk: int) -> HttpResponse
+
+   Deletes a frozen version of a resume. The resume itself is not affected.
+
+   **URL name**: ``django_resume:snapshot-delete``
+   **Methods**: ``DELETE``
+   **Requires**: Authentication (via :func:`django.contrib.auth.decorators.login_required`)
+
+   **Behavior**:
+
+   - Returns 404 unless the current user owns the snapshot, otherwise 200.
+
+
 ``CoverLetterPage`` (``django_resume:detail``)
 ----------------------------------------------
 .. class:: CoverLetterPage

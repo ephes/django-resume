@@ -85,3 +85,39 @@ class Resume(models.Model):
         if self.integration_data is None:
             self.integration_data = {}
         super().save(*args, **kwargs)
+
+
+class ResumeSnapshotQuerySet(models.QuerySet["ResumeSnapshot"]):
+    def update(self, **kwargs) -> int:
+        raise TypeError("A resume snapshot cannot be changed.")
+
+
+class ResumeSnapshot(models.Model):
+    """A frozen version of a resume; create it with ``snapshots.create_snapshot``.
+
+    ``content`` holds only what the documents print. It can be deleted, but not
+    changed, and outlives its resume. ``label`` never appears in a document.
+    """
+
+    resume = models.ForeignKey(
+        Resume, null=True, on_delete=models.SET_NULL, related_name="snapshots"
+    )
+    owner = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
+    label = models.CharField(max_length=255, blank=True)
+    content = models.JSONField()
+    created = models.DateTimeField(auto_now_add=True)
+
+    objects = ResumeSnapshotQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created", "-pk"]
+
+    def __str__(self) -> str:
+        return self.label
+
+    def save(self, *args, **kwargs) -> None:
+        if not self._state.adding:
+            raise TypeError("A resume snapshot cannot be changed.")
+        # Never overwrite a stored snapshot through a new instance with its key.
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)

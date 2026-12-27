@@ -2,8 +2,10 @@ from copy import deepcopy
 from typing import Any, Type
 
 from django import forms
+from django.utils.translation import gettext_noop
 
 from .base import ListPlugin, PositionedItemFormMixin, ListInline, ListData, ContextDict
+from ..formats.document.content import Entry, Section, period, section_title, plain_line
 from ..interchange.pointer import get_pointer
 from ..interchange.protocols import AdapterExport, AdapterImport
 from ..formats.json_resume.mapping import unimported_item_fields
@@ -117,7 +119,10 @@ class EducationItemForm(PositionedItemFormMixin, forms.Form):
 
 class EducationFlatForm(forms.Form):
     title = forms.CharField(
-        widget=forms.TextInput(), required=False, max_length=50, initial="Education"
+        widget=forms.TextInput(),
+        required=False,
+        max_length=50,
+        initial=gettext_noop("Education"),
     )
 
     @staticmethod
@@ -234,6 +239,25 @@ class EducationPlugin(ListPlugin):
                 for item in items
             ]
         }
+
+    def get_document_section(self, resume) -> Section:
+        data = self.get_data(resume)
+        entries = [
+            Entry(
+                id=item.get("id", ""),
+                title=item.get("school_name", ""),
+                subtitle=", ".join(
+                    filter(
+                        None,
+                        (plain_line(item.get("degree")), plain_line(item.get("area"))),
+                    )
+                ),
+                url=item.get("school_url", ""),
+                period=period(item.get("start"), item.get("end")),
+            )
+            for item in self.items_ordered_by_position(data.get("items", []))
+        ]
+        return Section(title=section_title(self, data), entries=entries)
 
     def get_export_adapters(self) -> dict:
         return {"json_resume": EducationJsonResumeAdapter()}

@@ -87,6 +87,15 @@ def display_badges(
     return result
 
 
+def without_initial_badges(value: object, form_class: type) -> list[str]:
+    """The displayed badges without the placeholders of a new item."""
+    return [
+        badge
+        for badge in display_badges(value)
+        if badge not in form_class.initial_badges  # type: ignore[attr-defined]
+    ]
+
+
 class BadgesField(forms.JSONField):
     def clean(self, value):
         badges = super().clean(value)

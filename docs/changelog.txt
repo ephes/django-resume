@@ -5,6 +5,20 @@ Changelog
 Unreleased
 ----------
 
+Features
+^^^^^^^^
+* Freeze a version of a resume with ``django_resume.snapshots.create_snapshot``.
+  Later changes to the resume, or deleting it, do not affect the frozen version.
+  A selection limits it to chosen projects, employers, skills and other entries;
+  nothing about the others is stored or printed. Run ``migrate`` for the new
+  table. See "Freezing a version as Word and PDF" in :doc:`guide/usage`.
+* Write frozen versions as Word (docx) and PDF files in A4, with plain text,
+  real headings and lists. Owners download and delete their versions in the
+  resume overview. PDF files need the optional extra ``django-resume[pdf]``
+  (ReportLab); Word files need no further package.
+* Add the optional plugin method ``get_document_section()``, with which a custom
+  plugin contributes to these files.
+
 Fixes
 ^^^^^
 * Show text in angle brackets, such as ``List<String>`` or an unsupported tag, as

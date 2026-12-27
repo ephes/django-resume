@@ -467,6 +467,7 @@ releases from ``main`` and uses plain version-number git tags, for example
            "__init__.py",
            "models.py",
            "migrations/0001_initial.py",
+           "formats/document/fonts/LiberationSans-Regular.ttf",
            "templates/django_resume/pages/plain/resume_cv.html",
        }
        wheels = list(Path("dist").glob("django_resume-*.whl"))
