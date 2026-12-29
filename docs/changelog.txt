@@ -5,13 +5,6 @@ Changelog
 Unreleased
 ----------
 
-Fixes
-^^^^^
-* Keep the owner and the content of a frozen version together. If a resume was
-  given to someone else while a program was freezing it, the version could belong
-  to one owner and hold the content of the other. ``create_snapshot`` now raises
-  ``ValueError`` in that case, and for a resume whose owner is still deferred.
-
 0.6.0 - 2026-12-29
 ------------------
 
@@ -30,6 +23,9 @@ Features
   A selection limits it to chosen projects, employers, skills and other entries;
   nothing about the others is stored or printed. Run ``migrate`` for the new
   table. See "Freezing a version as Word and PDF" in :doc:`guide/usage`.
+  Owner and content always belong together: ``create_snapshot`` raises
+  ``ValueError`` if the resume was given to someone else in the meantime, and
+  for a resume whose owner is still deferred.
 * Write frozen versions as Word (docx) and PDF files in A4, with plain text,
   real headings and lists. Owners download and delete their versions in the
   resume overview. PDF files need the optional extra ``django-resume[pdf]``
