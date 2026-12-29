@@ -9,6 +9,7 @@ from django.db.models import QuerySet
 
 from django_resume.formats.json_resume import themes
 from django_resume.models import Resume
+from tests.process_helpers import HANG_GUARD
 from . import plugin_removal_concurrency_test
 
 file_database = plugin_removal_concurrency_test.file_database
@@ -172,7 +173,7 @@ def test_selection_rechecks_owner_after_install_from_independent_connection(
 
     def gated_install(*args):
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(transfer).result(timeout=5)
+            pool.submit(transfer).result(timeout=HANG_GUARD)
         assert transferred.is_set()
         return themes.catalog_theme("even")
 

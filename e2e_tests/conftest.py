@@ -25,6 +25,26 @@ def base_url(live_server) -> str:
     return live_server.url
 
 
+@pytest.fixture(scope="session")
+def browser(browser: Browser):
+    """Change pages without the animation of ``@view-transition``.
+
+    While it runs, Chromium gives clicks to the animation instead of the page.
+    """
+    new_context = browser.new_context
+
+    def new_context_without_transitions(**options):
+        context = new_context(**options)
+        context.add_init_script(
+            "addEventListener('pagereveal', event => "
+            "event.viewTransition?.skipTransition());"
+        )
+        return context
+
+    browser.new_context = new_context_without_transitions  # type: ignore[method-assign]
+    return browser
+
+
 @pytest.fixture
 def admin_index_url(base_url: str) -> str:
     admin_path = reverse("admin:index")

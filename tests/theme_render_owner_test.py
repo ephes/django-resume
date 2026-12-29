@@ -9,6 +9,7 @@ from django.test import RequestFactory
 
 from django_resume import views
 from django_resume.models import Resume
+from tests.process_helpers import HANG_GUARD
 from .plugin_removal_concurrency_test import file_database  # noqa: F401
 
 
@@ -105,7 +106,7 @@ def test_render_barrier_rechecks_committed_writer(
 
     def render(resume, *args):
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(mutate).result(timeout=5)
+            pool.submit(mutate).result(timeout=HANG_GUARD)
         return SimpleNamespace(html="synthetic-private-html")
 
     monkeypatch.setattr(views, "_ensure_catalog_theme", lambda entry: None)

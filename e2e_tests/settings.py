@@ -26,6 +26,9 @@ DATABASES = {
     }
 }
 
+# The default hasher is slow on purpose, and no test is about password strength.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
 # Uploads made by the browser tests go to a throwaway directory, not to the
 # example project's media files.
 MEDIA_ROOT = str(E2E_DIR / "media")

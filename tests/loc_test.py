@@ -202,13 +202,13 @@ def test_missing_cloc_uses_python_fallback(mocker, capsys):
 def test_hanging_cloc_process_is_terminated(mocker, capsys):
     import subprocess
     import sys
-    import time
 
     from django_resume.entrypoints import loc
 
     mocker.patch.object(loc.shutil, "which", return_value="/fake/cloc")
     mocker.patch.object(loc, "CLOC_TIMEOUT_SECONDS", 0.1)
     real_run = subprocess.run
+    start = mocker.spy(subprocess, "Popen")
     completed = []
 
     def run(command, **kwargs):
@@ -216,11 +216,11 @@ def test_hanging_cloc_process_is_terminated(mocker, capsys):
         return real_run([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
 
     mocker.patch.object(loc.subprocess, "run", side_effect=run)
-    started = time.monotonic()
     with pytest.raises(SystemExit) as exc:
         loc.count_lines_of_code()
     assert exc.value.code == 1
-    assert time.monotonic() - started < 5
+    # Ended by the time limit, not by itself after 30 seconds.
+    assert start.spy_return.returncode not in (None, 0)
     assert len(completed) == 1
     output = capsys.readouterr()
     assert not output.out

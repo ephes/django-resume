@@ -1,6 +1,9 @@
 SECRET_KEY = "efb9abd23dc7eea4da34b5e7c3b2130b0790426c1bdcacce1667bbb2d3cde5f0"
 ROOT_URLCONF = "tests.urls"
 
+# The default hasher is slow on purpose, and no test is about password strength.
+PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",

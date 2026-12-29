@@ -1,12 +1,20 @@
-"""Cross-process tests use spawn on every platform and synthetic output."""
+"""Cross-process tests with clean child processes and synthetic output."""
 
 import shutil
 import json
-import multiprocessing
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from tests.process_helpers import (
+    HANG_GUARD,
+    ended,
+    join,
+    observed_lock,
+    process_context,
+    wait_for,
+)
 
 
 def _seed_cache(target, renderer_version="7.0.0"):
@@ -25,7 +33,7 @@ def _seed_cache(target, renderer_version="7.0.0"):
 
 
 def _cache_worker(
-    target, action, attempted, entered, release, result, lock_timeout, fail
+    target, action, blocked, entered, release, result, lock_timeout, fail
 ):
     import django
 
@@ -35,6 +43,7 @@ def _cache_worker(
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
     settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = lock_timeout
+    theme_cache.FileLock = observed_lock(theme_cache.FileLock, blocked)
     shutil.which = lambda name: "synthetic-npm"
     themes.export_resume = lambda resume: SimpleNamespace(
         document={"basics": {"name": "Synthetic"}},
@@ -48,7 +57,7 @@ def _cache_worker(
             if fail:
                 raise themes.JsonResumeThemeError("synthetic install failure")
             theme_cache.resumed_bin(cwd).unlink()
-            if not release.wait(5):
+            if not release.wait(HANG_GUARD):
                 raise RuntimeError("test did not release install")
             _seed_cache(cwd)
         else:
@@ -56,7 +65,6 @@ def _cache_worker(
         return SimpleNamespace(returncode=0)
 
     theme_process.run_process = run
-    attempted.set()
     try:
         if action == "install":
             themes.install_catalog_theme("even")
@@ -74,15 +82,15 @@ def _cache_worker(
         result.put(f"{type(exc).__name__}: {exc}")
 
 
-def _start(ctx, target, action, *, lock_timeout=5, fail=False):
-    attempted, entered, release = [ctx.Event() for _ in range(3)]
+def _start(ctx, target, action, *, lock_timeout=HANG_GUARD, fail=False):
+    blocked, entered, release = [ctx.Event() for _ in range(3)]
     result = ctx.Queue()
     process = ctx.Process(
         target=_cache_worker,
         args=(
             str(target),
             action,
-            attempted,
+            blocked,
             entered,
             release,
             result,
@@ -91,38 +99,38 @@ def _start(ctx, target, action, *, lock_timeout=5, fail=False):
         ),
     )
     process.start()
-    return process, attempted, entered, release, result
+    return process, blocked, entered, release, result
 
 
 def _finish(worker):
     process, _, _, _, result = worker
-    process.join(8)
-    assert not process.is_alive()
+    join(process)
     assert process.exitcode == 0
-    return result.get(timeout=2)
+    return result.get(timeout=HANG_GUARD)
 
 
 def _cleanup(*workers):
     for worker in workers:
         worker[3].set()
     for worker in workers:
-        worker[0].join(8)
+        worker[0].join(HANG_GUARD)
         if worker[0].is_alive():
-            worker[0].terminate()
-            worker[0].join(2)
+            worker[0].kill()
+            worker[0].join()
 
 
 @pytest.mark.parametrize("action", ["render", "readiness"])
 def test_install_serializes_readiness_and_render_across_processes(tmp_path, action):
     _seed_cache(tmp_path)
-    ctx = multiprocessing.get_context("spawn")
+    ctx = process_context()
     installer = _start(ctx, tmp_path, "install")
     follower = None
     try:
-        assert installer[2].wait(5)
+        wait_for(installer[2], ended(installer[0]))
         follower = _start(ctx, tmp_path, action)
-        assert follower[1].wait(5)
-        assert not follower[2].wait(0.2)
+        # The follower asked for the lock and was refused, so it has to wait.
+        wait_for(follower[1], ended(follower[0]))
+        assert not follower[2].is_set()
         installer[3].set()
         assert _finish(installer) == "ok"
         assert _finish(follower) == "ok"
@@ -132,11 +140,11 @@ def test_install_serializes_readiness_and_render_across_processes(tmp_path, acti
 
 def test_cache_contention_times_out_and_releases_after_install(tmp_path):
     _seed_cache(tmp_path)
-    ctx = multiprocessing.get_context("spawn")
+    ctx = process_context()
     installer = _start(ctx, tmp_path, "install")
     follower = recovery = None
     try:
-        assert installer[2].wait(5)
+        wait_for(installer[2], ended(installer[0]))
         follower = _start(ctx, tmp_path, "render", lock_timeout=0.1)
         assert "JsonResumeThemeError: JSON Resume theme cache is busy" in _finish(
             follower
@@ -151,7 +159,7 @@ def test_cache_contention_times_out_and_releases_after_install(tmp_path):
 
 def test_failed_install_releases_cache_lock(tmp_path):
     _seed_cache(tmp_path)
-    ctx = multiprocessing.get_context("spawn")
+    ctx = process_context()
     installer = _start(ctx, tmp_path, "install", fail=True)
     renderer = None
     try:

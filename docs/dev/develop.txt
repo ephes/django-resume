@@ -189,8 +189,8 @@ once before succeeding. Run it with::
 Failure cleanup
 ---------------
 
-Plugin command ownership regressions use spawned processes on every platform,
-synthetic plugin bundles and a temporary SQLite database. They cover competing
+Plugin command ownership regressions use separate clean processes, synthetic
+plugin bundles and a temporary SQLite database. They cover competing
 create/create and create/remove writers, independent plugins, rollback and
 backup cleanup under warnings-as-errors. Run them with::
 
@@ -293,6 +293,17 @@ Run the Python Tests
 .. code-block:: sh
 
     $ uv run pytest
+
+A busy machine must not fail a test. ``tests/process_helpers.py`` has the tools:
+
+* Wait for an event with ``wait_for``, not for a number of seconds. To show that a
+  process is blocked, wait until its lock was refused (``observed_lock``).
+* Limit CPU time, not elapsed time, when a test checks that work stays bounded
+  (``run_python_with_cpu_limit``).
+* Start child processes with ``process_context``. It forks them from a clean
+  helper process that has imported Django, or spawns them on Windows.
+
+``HANG_GUARD`` ends a real deadlock. No test should come near it.
 
 Coverage
 --------

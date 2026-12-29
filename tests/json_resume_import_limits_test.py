@@ -19,6 +19,7 @@ from django.urls import reverse
 from django_resume.formats.json_resume import importer, parsing
 from django_resume.formats.json_resume.export import export_resume
 from django_resume.models import Resume
+from tests.process_helpers import HANG_GUARD
 
 
 def nested_document(depth):
@@ -260,7 +261,7 @@ else:
         [sys.executable, "-c", script, str(path)],
         env={**os.environ, "DJANGO_SETTINGS_MODULE": "tests.settings"},
         cwd=Path(__file__).resolve().parents[1],
-        timeout=20,
+        timeout=HANG_GUARD,
         capture_output=True,
         text=True,
     )

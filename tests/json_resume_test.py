@@ -9,6 +9,7 @@ import sys
 import time
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from django.core.management import call_command
@@ -68,6 +69,11 @@ from django_resume.plugins.timelines import (
     FreelanceTimelinePlugin,
     EmployedTimelinePlugin,
     TimelineJsonResumeAdapter,
+)
+from tests.process_helpers import (
+    HANG_GUARD,
+    assert_lock_holder_was_killed,
+    hold_lock_code,
 )
 
 
@@ -1899,30 +1905,38 @@ def test_run_process_rejects_oversized_child_output(settings):
                 "import sys; sys.stdout.write('x' * 1000); sys.stdout.flush()",
             ],
             cwd=Path.cwd(),
-            timeout=5,
+            timeout=HANG_GUARD,
         )
 
 
-def test_run_process_timeout_kills_descendants_holding_output_pipes():
-    started = time.perf_counter()
+def test_run_process_timeout_kills_descendants_holding_output_pipes(
+    tmp_path, monkeypatch
+):
+    lock, ready = tmp_path / "descendant.lock", tmp_path / "ready"
+    readings = []
 
+    def monotonic():
+        # The time limit passes as soon as the descendant holds the pipes.
+        passed = HANG_GUARD if readings and ready.exists() else 0
+        readings.append(time.monotonic() + passed)
+        return readings[-1]
+
+    monkeypatch.setattr(
+        theme_process, "time", SimpleNamespace(monotonic=monotonic, sleep=time.sleep)
+    )
     with pytest.raises(JsonResumeThemeError, match="timed out"):
         theme_process.run_process(
             [
                 sys.executable,
                 "-c",
-                (
-                    "import subprocess, sys, time; "
-                    "subprocess.Popen([sys.executable, '-c', "
-                    "'import time; time.sleep(2)']); "
-                    "time.sleep(5)"
-                ),
+                "import subprocess, sys; "
+                f"subprocess.run([sys.executable, '-c', {hold_lock_code(lock, ready)!r}])",
             ],
-            cwd=Path.cwd(),
-            timeout=0.2,
+            cwd=tmp_path,
+            timeout=HANG_GUARD,
         )
 
-    assert time.perf_counter() - started < 1.5
+    assert_lock_holder_was_killed(lock, ready)
 
 
 @pytest.mark.django_db

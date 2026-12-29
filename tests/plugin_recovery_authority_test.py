@@ -2,7 +2,6 @@
 
 import io
 import json
-import multiprocessing
 import os
 import shutil
 import stat
@@ -15,6 +14,7 @@ from django.core.management.base import CommandError
 
 from tests.plugin_file_ownership_test import _paths
 from tests.plugin_publication_recovery_test import _crashing_create, _kill
+from tests.process_helpers import HANG_GUARD, process_context
 
 INTENT_LIMIT = 131072
 
@@ -96,7 +96,7 @@ def test_owner_edit_after_crash_is_never_overwritten(
     for index, path in enumerate(paths):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"old {index}")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     reached = context.Event()
     # The child dies after installing the first (new) target only.
     _kill(context, _crashing_create, (str(tmp_path), 1, reached), reached)
@@ -308,16 +308,16 @@ def test_fifo_intent_is_refused_without_blocking(tmp_path, monkeypatch, action):
     _intent(tmp_path).unlink()
     os.mkfifo(_intent(tmp_path))
     before = _snapshot(tmp_path)
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     queue = context.Queue()
     process = context.Process(
         target=_recover_in_child, args=(str(tmp_path), action, queue)
     )
     process.start()
     try:
-        process.join(15)
+        process.join(HANG_GUARD)
         assert not process.is_alive(), "recovery blocked on a FIFO intent"
-        result = queue.get(timeout=5)
+        result = queue.get(timeout=HANG_GUARD)
     finally:
         if process.is_alive():
             process.kill()

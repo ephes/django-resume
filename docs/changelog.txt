@@ -179,6 +179,11 @@ Internal
   stay importable from there.
 * The inline editor tests unregister their plugin again. Depending on the order
   of the test files, nine admin tests failed because of it.
+* The tests take less time and no longer fail on a busy machine. They use a fast
+  password hasher, start child processes from a prepared one, and wait for events
+  or limit CPU time where they measured elapsed time. The browser tests use a
+  controlled clock and no longer load theme images from the internet. See
+  "Run the Python Tests" in :doc:`dev/develop`.
 
 0.5.0 - 2026-12-01
 ------------------

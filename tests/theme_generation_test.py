@@ -13,6 +13,14 @@ from types import SimpleNamespace
 import pytest
 from django.core.management import CommandError, call_command
 
+from tests.process_helpers import (
+    HANG_GUARD,
+    ended,
+    join,
+    process_context,
+    wait_for,
+)
+
 
 def seed(target, versions=None):
     from django_resume.formats.json_resume import theme_cache
@@ -94,7 +102,7 @@ def test_install_can_run_during_export_but_not_during_render(
 
     def export(resume):
         exporting.set()
-        assert finish_export.wait(5)
+        assert finish_export.wait(HANG_GUARD)
         return export_resume(resume)
 
     def run(command, *, cwd, timeout, file_size_limit=None):
@@ -103,7 +111,7 @@ def test_install_can_run_during_export_but_not_during_render(
         render_targets.append(cwd)
         assert json.loads(Path(command[2]).read_text())["basics"]["website"] == ""
         rendering.set()
-        assert finish_render.wait(5)
+        assert finish_render.wait(HANG_GUARD)
         Path(command[-1]).write_text("<p>complete</p>")
         return SimpleNamespace(returncode=0)
 
@@ -114,19 +122,19 @@ def test_install_can_run_during_export_but_not_during_render(
     with ThreadPoolExecutor(max_workers=1) as executor:
         result = executor.submit(render, SimpleNamespace(), name)
         try:
-            assert exporting.wait(5)
+            wait_for(exporting, result.done)
             themes.install_catalog_theme("even")
             generation = theme_cache._active_generation(cache)
             assert generation != cache
             finish_export.set()
-            assert rendering.wait(5)
+            wait_for(rendering, result.done)
             with pytest.raises(themes.JsonResumeThemeError, match="cache is busy"):
                 themes.install_catalog_theme("even")
             assert theme_cache._active_generation(cache) == generation
         finally:
             finish_export.set()
             finish_render.set()
-        assert result.result(timeout=5).html == "<p>complete</p>"
+        assert result.result(timeout=HANG_GUARD).html == "<p>complete</p>"
 
     assert render_targets == [generation]
     themes.install_catalog_theme("even")
@@ -328,7 +336,7 @@ def _restart_renderer(target, result):
     from django.conf import settings
 
     settings.DJANGO_RESUME_JSON_RESUME_THEME_DIR = target
-    settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = 1
+    settings.DJANGO_RESUME_JSON_RESUME_CACHE_LOCK_TIMEOUT = HANG_GUARD
     themes.export_resume = lambda resume: SimpleNamespace(
         document={}, report=SimpleNamespace(valid=True, notes=())
     )
@@ -357,9 +365,7 @@ def _restart_renderer(target, result):
 def crash_and_restart(cache, barrier, unsafe=False):
     from django_resume.formats.json_resume import theme_cache
 
-    import multiprocessing
-
-    ctx = multiprocessing.get_context("spawn")
+    ctx = process_context()
     theme_cache.resumed_bin(cache).write_text("old")
     (cache / "node_modules/jsonresume-theme-even/revision").write_text("old")
     reached = ctx.Event()
@@ -368,20 +374,18 @@ def crash_and_restart(cache, barrier, unsafe=False):
     )
     installer.start()
     try:
-        assert reached.wait(10), f"installer did not reach {barrier}"
+        wait_for(reached, ended(installer))
     finally:
         installer.kill()
-        installer.join(5)
-    assert not installer.is_alive()
+        join(installer)
     assert installer.exitcode != 0
     result = ctx.Queue()
     renderer = ctx.Process(target=_restart_renderer, args=(str(cache), result))
     renderer.start()
     try:
-        renderer.join(10)
-        assert not renderer.is_alive()
+        join(renderer)
         assert renderer.exitcode == 0
-        return result.get(timeout=2)
+        return result.get(timeout=HANG_GUARD)
     finally:
         if renderer.is_alive():
             renderer.kill()

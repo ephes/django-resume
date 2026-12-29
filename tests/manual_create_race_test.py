@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from django_resume.forms import ResumeForm
 from django_resume.models import Resume
+from tests.process_helpers import HANG_GUARD
 
 
 @pytest.mark.django_db(transaction=True)
@@ -41,7 +42,10 @@ def test_manual_create_slug_race_preserves_form_and_winner(
         if valid and not competed:
             competed.append(True)
             with ThreadPoolExecutor(max_workers=1) as executor:
-                assert executor.submit(post_competitor).result(timeout=15) == winner.pk
+                assert (
+                    executor.submit(post_competitor).result(timeout=HANG_GUARD)
+                    == winner.pk
+                )
         return valid
 
     monkeypatch.setattr(ResumeForm, "is_valid", valid_then_compete)

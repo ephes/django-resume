@@ -1,7 +1,6 @@
 """Crash/reopen regressions using synthetic files and spawned command processes."""
 
 import json
-import multiprocessing
 import os
 from io import StringIO
 from pathlib import Path
@@ -11,6 +10,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from tests.plugin_file_ownership_test import _paths
+from tests.process_helpers import ended, join, process_context, wait_for
 
 
 def plugin_bundle():
@@ -52,9 +52,9 @@ def _kill(context, target, args, reached):
     process = context.Process(target=target, args=args)
     process.start()
     try:
-        assert reached.wait(20), "child did not reach crash barrier"
+        wait_for(reached, ended(process))
         process.kill()
-        process.join(10)
+        join(process)
         assert process.exitcode != 0
     finally:
         if process.is_alive():
@@ -74,7 +74,7 @@ def test_create_killed_between_replacements_requires_recovery(
         path.parent.mkdir(parents=True, exist_ok=True)
         if existing:
             path.write_text(f"old {index}")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     reached = context.Event()
     _kill(context, _crashing_create, (str(tmp_path), barrier, reached), reached)
     visible = [path.read_bytes() if path.exists() else None for path in paths]
@@ -185,7 +185,7 @@ def test_remove_killed_at_database_boundary_keeps_explicit_recovery(
         for path in paths:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("old code")
-        context = multiprocessing.get_context("spawn")
+        context = process_context()
         reached = context.Event()
         _kill(
             context,
@@ -255,7 +255,7 @@ def test_interrupted_recovery_can_be_repeated(tmp_path, monkeypatch):
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     reached = context.Event()
     _kill(context, _crashing_create, (str(tmp_path), 1, reached), reached)
     reached = context.Event()
@@ -280,7 +280,7 @@ def test_corrupt_recovery_copy_refuses_before_mutation(
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     reached = context.Event()
     _kill(context, _crashing_create, (str(tmp_path), 1, reached), reached)
     visible = [path.read_bytes() for path in paths]
@@ -306,7 +306,7 @@ def test_status_prints_record_when_recovery_copy_is_invalid(tmp_path, monkeypatc
     for path in paths:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     reached = context.Event()
     _kill(context, _crashing_create, (str(tmp_path), 1, reached), reached)
     intent_path = next(tmp_path.glob("*.intent.json"))

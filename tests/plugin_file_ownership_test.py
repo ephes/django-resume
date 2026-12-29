@@ -1,21 +1,32 @@
-"""Synthetic cross-process command writers; use spawn on every platform."""
+"""Synthetic cross-process command writers in clean child processes."""
 
-import multiprocessing
 import os
 from pathlib import Path
 from io import StringIO
 
 import pytest
 
+from tests.process_helpers import (
+    HANG_GUARD,
+    ended,
+    join,
+    observed_lock,
+    process_context,
+    wait_for,
+)
 
-def _writer(root, operation, plugin, started, paused, release, finished, results):
+
+def _writer(root, operation, plugin, blocked, paused, release, finished, results):
     os.environ["DJANGO_SETTINGS_MODULE"] = "tests.settings"
     import django
 
     django.setup()
     from django.conf import settings
     from django.core.management import call_command
+    from django_resume.management.commands import _file_rollback
 
+    _file_rollback.WRITER_LOCK_TIMEOUT = HANG_GUARD
+    _file_rollback.FileLock = observed_lock(_file_rollback.FileLock, blocked)
     # Each child uses the same real, synthetic SQLite database.
     settings.DATABASES["default"]["NAME"] = str(Path(root) / "fixture.sqlite3")
     os.chdir(root)
@@ -26,13 +37,12 @@ def _writer(root, operation, plugin, started, paused, release, finished, results
             result = replace(path, target)
             if ".stage-" in path.name and Path(target).suffix == ".py":
                 paused.set()
-                if not release.wait(20):
+                if not release.wait(HANG_GUARD):
                     raise RuntimeError("test rendezvous timed out")
                 raise OSError("late synthetic failure")
             return result
 
         Path.replace = fail_after_first
-    started.set()
     try:
         if operation == "remove":
             call_command("remove_plugin_by_name", plugin, stdout=StringIO())
@@ -75,20 +85,20 @@ def test_cooperating_writers_serialize_rollback(tmp_path, operation, plugin):
     for path in _paths(tmp_path):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("old")
-    context = multiprocessing.get_context("spawn")
+    context = process_context()
     paused, release = context.Event(), context.Event()
     processes = []
     queues = []
 
     def launch(action, name):
-        started, finished, results = context.Event(), context.Event(), context.Queue()
+        blocked, finished, results = context.Event(), context.Event(), context.Queue()
         process = context.Process(
             target=_writer,
             args=(
                 str(tmp_path),
                 action,
                 name,
-                started,
+                blocked,
                 paused,
                 release,
                 finished,
@@ -98,23 +108,25 @@ def test_cooperating_writers_serialize_rollback(tmp_path, operation, plugin):
         processes.append(process)
         queues.append(results)
         process.start()
-        assert started.wait(20)
-        return finished, results
+        return process, blocked, finished, results
 
     try:
-        _, first = launch("failing_create", "safe_plugin")
-        assert paused.wait(20)
-        finished, second = launch(operation, plugin)
+        holder, *_events, first = launch("failing_create", "safe_plugin")
+        wait_for(paused, ended(holder))
+        writer, blocked, finished, second = launch(operation, plugin)
         if plugin == "independent":
-            assert finished.wait(20), "unrelated plugin blocked"
+            wait_for(finished, ended(writer))
+            assert not blocked.is_set(), "unrelated plugin blocked"
         else:
-            assert not finished.wait(1), "writer bypassed the active rollback lock"
+            # The writer asked for the held lock and was refused.
+            wait_for(blocked, ended(writer))
+            assert not finished.is_set(), "writer bypassed the active rollback lock"
         release.set()
         for process in processes:
-            process.join(20)
+            join(process)
             assert process.exitcode == 0
-        assert "late synthetic failure" in first.get(timeout=5)
-        assert second.get(timeout=5) == "ok"
+        assert "late synthetic failure" in first.get(timeout=HANG_GUARD)
+        assert second.get(timeout=HANG_GUARD) == "ok"
         if operation == "remove":
             assert not any(path.exists() for path in _paths(tmp_path))
         else:

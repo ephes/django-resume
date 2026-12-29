@@ -10,6 +10,11 @@ from unittest.mock import Mock
 import pytest
 
 from django_resume.formats.json_resume import theme_files, theme_process, themes
+from tests.process_helpers import (
+    HANG_GUARD,
+    assert_lock_holder_was_killed,
+    hold_lock_code,
+)
 
 
 @pytest.mark.parametrize("operation", ["install", "render", "catalog", "process"])
@@ -124,7 +129,7 @@ def test_explicit_interpreter_setting_is_trusted_without_name_heuristic(
     platform_python.symlink_to(sys.executable)
     settings.DJANGO_RESUME_JSON_RESUME_PYTHON = str(platform_python)
     monkeypatch.setattr(theme_files, "check_cache_authority", lambda: None)
-    result = theme_process.run_process(["true"], cwd=tmp_path, timeout=10)
+    result = theme_process.run_process(["true"], cwd=tmp_path, timeout=HANG_GUARD)
     assert result.returncode == 0
 
 
@@ -151,7 +156,7 @@ def test_configured_interpreter_runs_process_in_pinned_directory(
     settings.DJANGO_RESUME_JSON_RESUME_PYTHON = sys.executable
     monkeypatch.setattr(sys, "executable", "")
     monkeypatch.setattr(theme_files, "check_cache_authority", lambda: None)
-    result = theme_process.run_process(["pwd"], cwd=tmp_path, timeout=10)
+    result = theme_process.run_process(["pwd"], cwd=tmp_path, timeout=HANG_GUARD)
     assert result.returncode == 0
     assert result.stdout.strip() == str(tmp_path.resolve())
 
@@ -188,18 +193,13 @@ def test_existing_ancestors_are_not_recreated(tmp_path, monkeypatch):
 def test_completed_command_retires_pipe_detached_child_before_reaping(
     tmp_path, monkeypatch, exit_code
 ):
-    import fcntl
     import os
     import signal
     import sys
 
     lock = tmp_path / "child.lock"
     ready = tmp_path / "ready"
-    child = (
-        "import fcntl,time,pathlib; "
-        f"f=open({str(lock)!r},'w'); fcntl.flock(f,fcntl.LOCK_EX); "
-        f"pathlib.Path({str(ready)!r}).touch(); time.sleep(2)"
-    )
+    child = hold_lock_code(lock, ready)
     script = (
         "import subprocess,sys,time,pathlib; "
         f"subprocess.Popen([sys.executable,'-c',{child!r}], "
@@ -226,21 +226,11 @@ def test_completed_command_retires_pipe_detached_child_before_reaping(
     monkeypatch.setattr(theme_process, "_terminate_process_tree", retire)
     try:
         result = theme_process.run_process(
-            [sys.executable, "-c", script], cwd=tmp_path, timeout=5
+            [sys.executable, "-c", script], cwd=tmp_path, timeout=HANG_GUARD
         )
         assert result.returncode == exit_code
         assert retired_unreaped == [True]
-        import time
-
-        with lock.open() as stream:
-            deadline = time.monotonic() + 1
-            while True:
-                try:
-                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except BlockingIOError:
-                    assert time.monotonic() < deadline
-                    time.sleep(0.01)
+        assert_lock_holder_was_killed(lock, ready)
     finally:
         for process in processes:
             try:
@@ -306,7 +296,7 @@ def test_command_completion_without_waitid_retires_group(
     result = theme_process.run_process(
         [sys.executable, "-c", f"print('done'); raise SystemExit({exit_code})"],
         cwd=tmp_path,
-        timeout=10,
+        timeout=HANG_GUARD,
     )
     assert result.returncode == exit_code
     assert result.stdout.strip() == "done"

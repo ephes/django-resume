@@ -11,6 +11,7 @@ import pytest
 
 from django_resume.formats.json_resume import theme_cache, theme_process, themes
 from . import theme_generation_test
+from .process_helpers import HANG_GUARD
 from .theme_generation_test import seed
 
 cache = theme_generation_test.cache
@@ -185,7 +186,7 @@ def test_process_keeps_opened_working_directory(tmp_path, monkeypatch):
             "from pathlib import Path; print(Path('sentinel').read_text())",
         ],
         cwd=working,
-        timeout=5,
+        timeout=HANG_GUARD,
     )
     assert result.returncode == 0
     assert result.stdout.strip() == "trusted"

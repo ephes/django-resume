@@ -2,6 +2,8 @@ import pytest
 
 from playwright.sync_api import Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 
 def test_resume_list_page(logged_in_page: Page, resume_list_url: str):
     # Given I am logged in on the admin index page
@@ -45,15 +47,6 @@ def test_create_resume_via_list_page(logged_in_page: Page, resume_list_url: str)
     # Check for the existence of the "CV" link
     cv_link = resume_item.locator("a.underlined[href='/resume/john-doe/cv/']")
     assert cv_link.is_visible(), "CV link not found"
-
-
-def wait_for_htmx(page: Page) -> None:
-    """
-    Wait until htmx has set up the content it swapped in. That happens about 20 ms
-    after the content is visible; clicks before that do nothing or submit natively.
-    """
-    pending = ".htmx-request, .htmx-swapping, .htmx-settling, .htmx-added"
-    expect(page.locator(pending)).to_have_count(0)
 
 
 def create_resume(page: Page, name: str, slug: str) -> None:

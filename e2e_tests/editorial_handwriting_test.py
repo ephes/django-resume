@@ -153,6 +153,11 @@ def _label(text):
 
 
 def _load_test_page(page):
+    # The script reads a stopped clock, so a slow machine cannot use up the
+    # cooldown. Animations and frames stay real; keep one real frame callback.
+    page.evaluate("void (window.__frame = requestAnimationFrame.bind(window))")
+    page.clock.install(time=0)
+    page.clock.pause_at(1000)
     page.set_viewport_size({"width": 800, "height": 500})
     page.set_content(f"""
         <!doctype html>
@@ -183,39 +188,57 @@ def _load_test_page(page):
     page.add_script_tag(path=str(HANDWRITING_JS))
 
 
+def _advance(page, milliseconds):
+    """Let the script's timers run, then complete the animations they started."""
+    page.clock.run_for(milliseconds)
+    page.evaluate(
+        "document.getAnimations().forEach(animation => animation.finish());"
+        "new Promise(done => __frame(() => __frame(() => __frame(() => done()))))"
+    )
+
+
+def _scroll_to(page, top):
+    """Scroll and return once the page's own scroll handler has run."""
+    page.evaluate(
+        "top => new Promise(done => {"
+        "  addEventListener('scroll', () => done(), {once: true});"
+        "  scrollTo(0, top);"
+        "})",
+        top,
+    )
+
+
 def test_handwriting_labels_replay_at_top_only_after_cooldown(page):
     _load_test_page(page)
 
     page.wait_for_function("window.__hwEvents.includes('First')")
-    page.wait_for_timeout(900)
+    _advance(page, 900)
     assert page.evaluate("Array.from(new Set(window.__hwEvents))") == ["First"]
     assert any(duration != "0s" for duration in _animation_durations(page))
 
     page.evaluate("window.__hwEvents = []")
-    page.evaluate("window.scrollTo(0, 700)")
+    _scroll_to(page, 700)
     page.wait_for_function("window.__hwEvents.includes('Second')")
-    page.wait_for_timeout(900)
+    _advance(page, 900)
     assert page.evaluate("Array.from(new Set(window.__hwEvents))") == ["Second"]
 
     page.evaluate("window.__hwEvents = []")
-    page.evaluate("window.scrollTo(0, 0)")
-    page.wait_for_timeout(400)
+    _scroll_to(page, 0)
+    _advance(page, 400)
     assert page.evaluate("window.__hwEvents") == []
 
-    page.wait_for_timeout(2100)
-    page.evaluate("window.scrollTo(0, 700)")
-    page.wait_for_timeout(100)
-    page.evaluate("window.scrollTo(0, 0)")
+    _advance(page, 2100)
+    _scroll_to(page, 700)
+    _scroll_to(page, 0)
     page.wait_for_function("window.__hwEvents.includes('First')")
-    page.wait_for_timeout(900)
+    _advance(page, 900)
     assert page.evaluate("Array.from(new Set(window.__hwEvents))") == ["First"]
     assert any(duration != "0s" for duration in _animation_durations(page))
 
     page.evaluate("window.__hwEvents = []")
-    page.evaluate("window.scrollTo(0, 700)")
-    page.wait_for_timeout(100)
-    page.evaluate("window.scrollTo(0, 0)")
-    page.wait_for_timeout(400)
+    _scroll_to(page, 700)
+    _scroll_to(page, 0)
+    _advance(page, 400)
 
     assert page.evaluate("window.__hwEvents") == []
 
@@ -224,10 +247,10 @@ def test_handwriting_labels_replay_when_returning_to_tab_after_cooldown(page):
     _load_test_page(page)
 
     page.wait_for_function("window.__hwEvents.includes('First')")
-    page.wait_for_timeout(900)
+    _advance(page, 900)
     page.evaluate("window.__hwEvents = []")
 
-    page.wait_for_timeout(2100)
+    _advance(page, 2100)
     page.evaluate("""
         Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
         document.dispatchEvent(new Event("visibilitychange"));
@@ -235,7 +258,7 @@ def test_handwriting_labels_replay_when_returning_to_tab_after_cooldown(page):
         document.dispatchEvent(new Event("visibilitychange"));
         """)
     page.wait_for_function("window.__hwEvents.includes('First')")
-    page.wait_for_timeout(900)
+    _advance(page, 900)
     assert page.evaluate("Array.from(new Set(window.__hwEvents))") == ["First"]
     assert any(duration != "0s" for duration in _animation_durations(page))
 
@@ -246,7 +269,7 @@ def test_handwriting_labels_replay_when_returning_to_tab_after_cooldown(page):
         Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
         document.dispatchEvent(new Event("visibilitychange"));
         """)
-    page.wait_for_timeout(400)
+    _advance(page, 400)
 
     assert page.evaluate("window.__hwEvents") == []
 

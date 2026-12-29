@@ -8,6 +8,7 @@ from django_resume.markdown import (
     markdown_to_textarea_input,
     underlined_link_handler,
 )
+from tests.process_helpers import run_python_with_cpu_limit
 
 
 def test_markdown_textarea_input_to_markdown():
@@ -99,24 +100,13 @@ def test_markdown_keeps_supported_raw_tags_and_entities():
 
 
 def test_markdown_angle_bracket_work_is_bounded():
-    import subprocess
-    import sys
-
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from django_resume.markdown import markdown_to_html; "
-                "[markdown_to_html(part * (200000 // len(part))) for part in "
-                "('<', '<a ', '<a \"', '<a x=\"y\" ')]; "
-                "[markdown_to_html('<a ' + part * (200000 // len(part))) for part in "
-                "('x', ' ', 'x=y ', 'x=', '\"', '\"y\" ', chr(39))]"
-            ),
-        ],
-        timeout=20,
-        check=True,
-        capture_output=True,
+    run_python_with_cpu_limit(
+        "from django_resume.markdown import markdown_to_html; "
+        "[markdown_to_html(part * (200000 // len(part))) for part in "
+        "('<', '<a ', '<a \"', '<a x=\"y\" ')]; "
+        "[markdown_to_html('<a ' + part * (200000 // len(part))) for part in "
+        "('x', ' ', 'x=y ', 'x=', '\"', '\"y\" ', chr(39))]",
+        seconds=20,
     )
 
 
@@ -420,24 +410,13 @@ def test_editor_text_length_limit_applies_to_decoded_text():
 
 
 def test_markdown_unmatched_link_work_is_bounded():
-    import subprocess
-    import sys
-
-    # A generous process deadline avoids machine-sensitive ratio assertions.
+    # A generous CPU limit avoids machine-sensitive ratio assertions.
     # Both failed labels and failed nested URL candidates must finish linearly.
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from django_resume.markdown import markdown_to_html; "
-                "inputs = ['[' * 100000, '[' * 80000 + '](' + '(' * 80000]; "
-                "assert all(markdown_to_html(text) == text for text in inputs)"
-            ),
-        ],
-        timeout=5,
-        check=True,
-        capture_output=True,
+    run_python_with_cpu_limit(
+        "from django_resume.markdown import markdown_to_html; "
+        "inputs = ['[' * 100000, '[' * 80000 + '](' + '(' * 80000]; "
+        "assert all(markdown_to_html(text) == text for text in inputs)",
+        seconds=5,
     )
 
 
@@ -481,22 +460,13 @@ def test_markdown_link_subset_compatibility(text):
 
 
 def test_editor_unmatched_html_tag_work_is_bounded():
-    import subprocess
-    import sys
-
     # Includes interpreter startup; the former suffix-rescanning regex takes
     # tens of seconds for this admitted input. No tight timing ratios.
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from django_resume.markdown import textarea_input_to_markdown; "
-            "text = '<' * 250000; "
-            "assert textarea_input_to_markdown(text) == text",
-        ],
-        timeout=5,
-        check=True,
-        capture_output=True,
+    run_python_with_cpu_limit(
+        "from django_resume.markdown import textarea_input_to_markdown; "
+        "text = '<' * 250000; "
+        "assert textarea_input_to_markdown(text) == text",
+        seconds=5,
     )
 
 
