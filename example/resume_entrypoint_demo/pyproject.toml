@@ -2,7 +2,7 @@
 name = "resume-entrypoint-demo"
 version = "0.1.0"
 description = "Demo: register a django-resume page via an importlib.metadata entry point (not an installed Django app)."
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 # This is the whole point of the package: a django-resume page contributed
 # through an entry point, so django_resume discovers it without the package

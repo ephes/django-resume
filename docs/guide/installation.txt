@@ -4,9 +4,10 @@ Installation
 Requirements
 ------------
 
-Package metadata requires Python ``>=3.10`` and Django ``>=5.0``. These are
+Package metadata requires Python ``>=3.11`` and Django ``>=5.0``. These are
 installer minima, not a tested compatibility matrix or upper version limits.
-Django itself must also support the chosen Python version.
+Django itself must also support the chosen Python version. Version 0.5.0 is the
+last one for Python 3.10.
 
 The existing development/CI gates use Python 3.14; the current lock selects
 Django 6.0.11 for that interpreter. They do not exercise every combination

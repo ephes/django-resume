@@ -17,7 +17,7 @@ Detailed contributor docs: `docs/dev/develop.txt`.
 
 - Use `uv` for Python commands and dependency management.
 - Install dev dependencies with `uv sync --dev`. The package supports Python
-  >=3.10 at runtime; the dev group needs >=3.11.5 (`.python-version` pins 3.14).
+  >=3.11 at runtime; the dev group needs >=3.11.5 (`.python-version` pins 3.14).
 - Frontend tests use vitest/jsdom: `npm ci`, then `npx vitest run`.
 
 ## Commands

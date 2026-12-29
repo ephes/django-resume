@@ -8,6 +8,14 @@ Unreleased
 0.6.0 - 2026-12-29
 ------------------
 
+Breaking Changes
+^^^^^^^^^^^^^^^^
+* Drop support for Python 3.10. This version needs Python 3.11 or newer; on
+  Python 3.10, stay with version 0.5.0, which pip selects there by itself.
+* Require Pillow 13.0.0 or newer, which itself needs Python 3.11. Older versions
+  have known memory errors, and an uploaded image can reach at least one of them
+  (CVE-2026-96639, JPEG files with several pictures).
+
 Features
 ^^^^^^^^
 * Freeze a version of a resume with ``django_resume.snapshots.create_snapshot``.
@@ -150,10 +158,10 @@ Fixes
 * Update the development lockfiles to releases that fix known advisories:
   Django 5.2.17 → 5.2.20 and 6.0.8 → 6.0.11, filelock 4.2.9 → 4.4.1,
   sqlparse 0.6.0 → 0.6.1, vite 8.3.3 → 8.3.8 (with the rolldown and postcss
-  versions it needs) and ws 8.22.0 → 8.23.4. The lock entries for Python 3.10 keep Pillow 12.3.0 and
-  filelock 4.1.0, the last releases for that interpreter; their open
-  advisories are fixed only in releases that need Python 3.11. These updates do
-  not change the package's own requirements.
+  versions it needs) and ws 8.22.0 → 8.23.4. Without Python 3.10, the lockfile
+  no longer contains Pillow 12.3.0 and filelock 4.1.0, which have open
+  advisories. Except for Pillow, these updates do not change the package's own
+  requirements.
 * Update docutils 0.22.4 → 0.23.2 for documentation builds and parse5 7.3.0 →
   8.1.1 (with entities 9.0.0) for the JavaScript tests in the development
   lockfiles, which fixes their known advisories. A uv override lifts the
