@@ -5,6 +5,9 @@ Changelog
 Unreleased
 ----------
 
+0.6.0 - 2026-12-29
+------------------
+
 Features
 ^^^^^^^^
 * Freeze a version of a resume with ``django_resume.snapshots.create_snapshot``.
@@ -149,8 +152,8 @@ Fixes
   sqlparse 0.6.0 → 0.6.1, vite 8.3.3 → 8.3.8 (with the rolldown and postcss
   versions it needs) and ws 8.22.0 → 8.23.4. The lock entries for Python 3.10 keep Pillow 12.3.0 and
   filelock 4.1.0, the last releases for that interpreter; their open
-  advisories are fixed only in releases that need Python 3.11. The package's
-  own requirements are unchanged.
+  advisories are fixed only in releases that need Python 3.11. These updates do
+  not change the package's own requirements.
 * Update docutils 0.22.4 → 0.23.2 for documentation builds and parse5 7.3.0 →
   8.1.1 (with entities 9.0.0) for the JavaScript tests in the development
   lockfiles, which fixes their known advisories. A uv override lifts the
@@ -199,8 +202,9 @@ Internal
 * The tests take less time and no longer fail on a busy machine. They use a fast
   password hasher, start child processes from a prepared one, and wait for events
   or limit CPU time where they measured elapsed time. The browser tests use a
-  controlled clock and no longer load theme images from the internet. See
-  "Run the Python Tests" in :doc:`dev/develop`.
+  controlled clock, no longer load theme images from the internet, and submit a
+  form only after htmx has set it up. See "Run the Python Tests" in
+  :doc:`dev/develop`.
 
 0.5.0 - 2026-12-01
 ------------------
