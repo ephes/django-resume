@@ -151,6 +151,7 @@ Fixes
   lockfiles, which fixes their known advisories. A uv override lifts the
   docutils cap of the locked Sphinx releases, and an npm override the parse5
   range of jsdom 26. Installed packages are not affected.
+* Update dependencies in the development lockfile.
 
 Documentation
 ^^^^^^^^^^^^^
