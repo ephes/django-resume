@@ -36,33 +36,9 @@ template tags -- is documented in :doc:`pages`. See
 :doc:`../guide/creating_page_plugins` to add your own pages and
 :doc:`../dev/page_plugins` for the design rationale.
 
-The URL patterns are found in ``django_resume.urls`` (shown below for
-reference):
-
-.. code-block:: python
-
-   from django.urls import path, reverse
-   from django.views.generic import RedirectView
-
-   from . import views
-   from .pages import page_registry
-
-   class CvRedirectView(RedirectView):
-       permanent = True
-
-       def get_redirect_url(self, *args, **kwargs) -> str:
-           slug = kwargs["slug"]
-           return reverse("django_resume:cv", kwargs={"slug": slug})
-
-   app_name = "django_resume"
-   urlpatterns = [
-       # resumes (non-page routes)
-       path("", views.resume_list, name="list"),
-       path("<slug:slug>/delete/", views.resume_delete, name="delete"),
-       path("cv/<slug:slug>/", CvRedirectView.as_view(), name="cv-redirect"),
-       # cover, cv and 403 pages (generated; bare "<slug:slug>/" catch-all is last)
-       *page_registry.get_urls(),
-   ]
+The URL patterns are found in ``django_resume.urls``. Legacy ``cv/<slug>/`` links
+(``django_resume:cv-redirect``) redirect to the CV page and keep their query
+string, so links with an access token still work.
 
 
 ``resume_list(request)``

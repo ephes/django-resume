@@ -26,9 +26,9 @@ Detailed contributor docs: `docs/dev/develop.txt`.
   (`uv run mypy src/`), and tests (`uv run coverage run -m pytest` +
   `coverage report`).
 - `just test`, `just typecheck`, `just lint` - the individual steps.
-- `just serve-example` - run the example project (`cd example && uv run python
-  manage.py runserver`); use `uv run python manage.py migrate` /
-  `createsuperuser` in `example/` the same way.
+- `just serve-example` - migrate the example database and run the example
+  project (`cd example && uv run python manage.py migrate`, then `runserver`);
+  use `createsuperuser` in `example/` the same way.
 - `just docs-serve` - build and serve the Sphinx docs (port 8001).
 - `just audit` - audit frozen Python registry dependencies (needs network).
 - E2E tests: `uv sync --group e2e`, `uv run playwright install chromium`, then

@@ -1,8 +1,9 @@
 help:
     @just --list --unsorted
 
-# Run the example Django project
+# Update the example database and run the example Django project
 serve-example:
+    cd example && uv run python manage.py migrate
     cd example && uv run python manage.py runserver
 
 # Build and serve the documentation locally

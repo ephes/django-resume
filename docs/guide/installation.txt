@@ -40,6 +40,33 @@ Installation
            ...,
        ]
 
+3. Include the URLs in the ``urls.py`` of your project:
+
+   .. code-block:: python
+
+       from django.urls import include, path
+
+       urlpatterns = [
+           ...,
+           path("resume/", include("django_resume.urls")),
+       ]
+
+4. Create the database tables:
+
+   .. code-block:: sh
+
+       python manage.py migrate
+
+5. Log in and open ``/resume/`` to create your first resume. The page redirects
+   anonymous visitors to ``LOGIN_URL``. If your project has no login page of its
+   own, the one of the Django admin works:
+
+   .. code-block:: python
+
+       LOGIN_URL = "/admin/login/"
+
+Uploaded images need ``MEDIA_ROOT`` and ``MEDIA_URL``; see below.
+
 django-resume's editable templates load HTMX where needed. You do not need to
 install or configure django-htmx to use the built-in editing views.
 

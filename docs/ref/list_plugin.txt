@@ -212,6 +212,7 @@ display, edit, and remove list items. Produces URLs for admin operations like
 ``ListInline``
 --------------
 Contains the inline editing logic for the website. For instance:
+
 - ``get_edit_flat_view`` returns a form to edit “flat” data (non-list data).
 - ``get_item_view`` returns a form to add or edit a single item.
 - ``post_item_view`` processes that form data, creating or updating items in the plugin’s list.

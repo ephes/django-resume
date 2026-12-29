@@ -21,6 +21,9 @@ Features
 
 Fixes
 ^^^^^
+* Add the ``main`` block to the CV page of the ``plain`` theme. The tutorial for
+  list plugins overrides it, but it did not exist, so the new plugin never
+  appeared on the page.
 * Show text in angle brackets, such as ``List<String>`` or an unsupported tag, as
   text in rendered Markdown instead of dropping it. This includes HTML comments
   and the content of ``<script>`` and ``<style>``, always escaped; no further
@@ -113,6 +116,12 @@ Fixes
 
 Documentation
 ^^^^^^^^^^^^^
+* Describe the URL configuration, ``migrate`` and the login page in the
+  installation guide.
+* Run ``migrate`` before the example project starts, also in ``just
+  serve-example``, because the resume overview failed with a server error. The
+  example now also loads its own stylesheet.
+* Extend the CV page in the tutorial for simple plugins instead of copying it.
 * Remove the links to a demo resume that no longer exists from the README and
   the documentation index.
 * Correct contributor setup to sync dependencies before installing hooks with a

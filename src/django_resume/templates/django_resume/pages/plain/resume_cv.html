@@ -20,6 +20,7 @@
   <h1>Curriculum Vitae</h1>
 </header>
 <main>
+  {% block main %}
   {% include identity.templates.main %}
   {% include about.templates.main %}
   {% include freelance_timeline.templates.main with timeline=freelance_timeline page_break_before=False %}
@@ -29,6 +30,7 @@
   {% if show_edit_button or languages.ordered_entries %}{% include languages.templates.main %}{% endif %}
   {% include projects.templates.main with projects=projects %}
   {% if show_edit_button or awards.ordered_entries %}{% include awards.templates.main %}{% endif %}
+  {% endblock main %}
 </main>
 <footer class="no-print">
 {#  <p>This is a footer!</p>#}

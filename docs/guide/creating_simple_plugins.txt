@@ -268,13 +268,19 @@ Step 7: Add Plugin to Resume Template
 
 **For CV Templates (Recommended)**
 
-The CV page (``CvPage``) loads ALL registered plugins automatically (its ``section_names`` is ``"__all__"``), so their context is available to ``resume_cv.html``. Simply add your plugin to the CV template:
+The CV page (``CvPage``) loads ALL registered plugins automatically (its ``section_names`` is ``"__all__"``), so their context is available to ``resume_cv.html``. The CV page of the ``plain`` theme has a ``main`` block for its sections. Extend the page in the template directory of your project (``DIRS`` in the ``TEMPLATES`` setting) and add your plugin:
 
 .. code-block:: html
 
-   <!-- templates/django_resume/pages/plain/resume_cv.html -->
-   <!-- Copy the template from django-resume and add: -->
-   {% include motto.templates.main %}
+   {# templates/django_resume/pages/plain/resume_cv.html #}
+   {% extends "django_resume/pages/plain/resume_cv.html" %}
+
+   {% block main %}
+     {{ block.super }}
+     {% include motto.templates.main %}
+   {% endblock %}
+
+To place it between the built-in sections, copy the template from django-resume instead and add the ``include`` there. Compare such a copy with the original after an update.
 
 **For Detail Templates**
 
@@ -349,18 +355,21 @@ Key Differences from List Plugins
 Simple plugins are much easier to create because they:
 
 **Don't need:**
+
 - Position management (``set_initial_position``, ``get_max_position``)
 - Item-specific context setup (``set_context`` method)
 - Multiple form classes (just one form handles everything)
 - Complex template structure with separate item templates
 
 **Do need:**
+
 - Single form class that extends ``forms.Form``
 - Plugin class that extends ``SimplePlugin``
 - Two templates: ``content.html`` and ``form.html``
 - Registration in Django app config
 
 **Template Access:**
+
 - Data is accessed directly via plugin name: ``{{ motto.title }}``
 - Edit URL is available as ``{{ motto.edit_url }}``
 - Show edit button via ``{{ show_edit_button }}``

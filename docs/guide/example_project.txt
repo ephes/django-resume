@@ -32,7 +32,11 @@ This is shorthand for:
 .. code-block:: sh
 
     $ cd example
+    $ uv run python manage.py migrate
     $ uv run python manage.py runserver
+
+The database with the example resumes is part of the repository. ``migrate``
+adds what newer versions need, so run it again after an update.
 
 Log in via the admin interface:
 
@@ -62,7 +66,7 @@ Because it sets a ``nav_title``, its link also appears automatically in the
 resume overview ("My Resumes") next to the built-in Cover/CV links. Visit it for
 any resume at ``/<slug>/portfolio/``, for example:
 
-- `Portfolio page <http://localhost:8000/resume/jochen/portfolio/>`_
+- `Portfolio page <http://localhost:8000/resume/queen-cleo/portfolio/>`_
 
 As the resume owner, open ``/<slug>/portfolio/?edit=true`` to edit the sections
 shown on the page (identity, about, skills, projects) inline; changes persist to

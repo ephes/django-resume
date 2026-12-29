@@ -403,13 +403,15 @@ Register your custom plugin using one of these methods:
 Step 7: Add Plugin to Resume Template
 =====================================
 
-Include your plugin in your resume template:
+The CV page of the ``plain`` theme has a ``main`` block for its sections. Extend
+the page in the template directory of your project (``DIRS`` in the ``TEMPLATES``
+setting) and add your plugin after the built-in sections:
 
 .. code-block:: html
 
-   <!-- templates/django_resume/pages/plain/resume_cv.html -->
+   {# templates/django_resume/pages/plain/resume_cv.html #}
    {% extends "django_resume/pages/plain/resume_cv.html" %}
-   
+
    {% block main %}
      {{ block.super }}
      {% include certifications.templates.main %}
