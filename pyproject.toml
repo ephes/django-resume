@@ -1,11 +1,11 @@
 [project]
 name = "django-resume"
 version = "0.5.0"
-description = "Add your description here"
+description = "A pluggable framework for managing your resume in Django"
 readme = "README.rst"
 requires-python = ">=3.10"
 dependencies = [
-    "django>=4.2",
+    "django>=5.0",
     "filelock>=3.20.1",
     "jsonschema>=4.26.0",
     "nh3>=0.3.3",

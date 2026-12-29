@@ -21,6 +21,8 @@ Features
 
 Fixes
 ^^^^^
+* Require Django 5.0 or newer in the package metadata. It allowed Django 4.2,
+  where django-resume could not even be imported.
 * Add the ``main`` block to the CV page of the ``plain`` theme. The tutorial for
   list plugins overrides it, but it did not exist, so the new plugin never
   appeared on the page.
