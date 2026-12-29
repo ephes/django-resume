@@ -3,6 +3,8 @@
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 
 @pytest.mark.parametrize("theme", ["editorial", "plain", "headwind"])
 def test_invalid_language_keeps_theme_form_open(
@@ -36,6 +38,7 @@ def test_invalid_language_keeps_theme_form_open(
         "select => select.add(new Option('Invalid language', 'xx'))"
     )
     page.locator("#language").select_option("xx")
+    wait_for_htmx(page)
     navigations = []
     page.on("framenavigated", lambda frame: navigations.append(frame.url))
     with page.expect_response(
@@ -54,6 +57,7 @@ def test_invalid_language_keeps_theme_form_open(
     assert resume.plugin_data["theme"] == {"name": theme, "language": "en"}
 
     page.locator("#language").select_option("de")
+    wait_for_htmx(page)
     with page.expect_navigation():
         page.locator("#submit-theme").click()
     resume.refresh_from_db()

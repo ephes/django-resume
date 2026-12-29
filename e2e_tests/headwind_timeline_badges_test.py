@@ -3,6 +3,7 @@
 from playwright.sync_api import Page, expect
 
 from django_resume.models import Resume
+from e2e_tests.htmx import wait_for_htmx
 
 
 def test_new_timeline_entry_badges_can_be_edited(
@@ -23,6 +24,7 @@ def test_new_timeline_entry_badges_can_be_edited(
     form = page.locator("#employed_timeline editable-form")
     editor = form.locator("badge-editor")
     expect(editor.locator(".project-badge-name")).to_have_text("Some Badge")
+    wait_for_htmx(page)
     editor.locator(".badge-delete-button").click()
     editor.get_by_placeholder("Add badge").fill("Synthetic badge")
     editor.get_by_role("button", name="Add", exact=True).click()

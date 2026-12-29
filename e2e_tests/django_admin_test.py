@@ -2,6 +2,8 @@ import pytest
 from django.urls import reverse
 from playwright.sync_api import Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 
 def test_admin_index_page(logged_in_page: Page, admin_index_url: str):
     page = logged_in_page
@@ -80,6 +82,7 @@ def test_create_resume_cover_letter(
     page.locator("#id_title").nth(1).fill("Added Cover Section Title")
     page.fill("#id_text", "Your cover letter content here")
 
+    wait_for_htmx(page)
     with page.expect_response(lambda response: response.request.method == "POST"):
         page.click('button.update_item:has-text("Update")')
 
@@ -143,6 +146,7 @@ def test_add_freelance_timeline_item(
     page.fill("input#id_end", "2023")
 
     # And click on the "Update" button
+    wait_for_htmx(page)
     with page.expect_response(lambda response: response.request.method == "POST"):
         page.click('button.update_item:has-text("Update")')
 

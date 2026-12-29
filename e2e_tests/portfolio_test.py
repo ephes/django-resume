@@ -15,6 +15,8 @@ import pytest
 from django.urls import resolve, reverse
 from playwright.sync_api import Browser, Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 PASSWORD = "portfolio-pw"
 PORTFOLIO_PATH = "/resume/jochen/portfolio/"
 
@@ -96,6 +98,7 @@ def test_owner_can_edit_about_section_on_portfolio_page(page: Page, live_server,
     expect(title_field).to_be_visible()
     title_field.fill("My Portfolio")
     page.locator('#about [contenteditable="true"][data-field="text"]').fill(unique)
+    wait_for_htmx(page)
     page.locator("#submit-about").click()
 
     # The swapped-in content shows the new text.

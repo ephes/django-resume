@@ -3,6 +3,8 @@
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 
 @pytest.fixture
 def settings_resume(test_user):
@@ -45,6 +47,7 @@ def test_theme_and_language_switch_persists_and_preselects(
     page.locator("#theme [hx-get]").click()
     select_theme(page, selected)
     page.locator("#language").select_option("de")
+    wait_for_htmx(page)
     with page.expect_navigation():
         page.locator("#submit-theme").click()
     resume.refresh_from_db()
@@ -101,6 +104,7 @@ def test_invalid_theme_name_shows_error_without_changing_saved_settings(
             "(input, value) => { input.value = value; input.checked = true; }", name
         )
     page.locator("#language").select_option("de")
+    wait_for_htmx(page)
     navigations = []
     page.on("framenavigated", lambda frame: navigations.append(frame.url))
     with page.expect_response(

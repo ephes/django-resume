@@ -8,6 +8,8 @@ Run with::
 import pytest
 from playwright.sync_api import Page, expect
 
+from e2e_tests.htmx import wait_for_htmx
+
 PASSWORD = "editorial-pw"
 
 
@@ -121,6 +123,7 @@ def test_identity_save_refreshes_portfolio_link(
     page.locator('#identity [contenteditable][data-field="website"]').fill(
         "https://new-portfolio.example"
     )
+    wait_for_htmx(page)
     with page.expect_navigation():
         page.click("#submit-identity")
 
@@ -137,6 +140,7 @@ def test_cover_flat_save_refreshes_letter_body(
 
     page.locator("#cover-flat svg.edit-icon-small").first.click()
     page.fill('#cover-flat input[name="closing"]', "Warm regards")
+    wait_for_htmx(page)
     with page.expect_navigation():
         page.click("#submit-cover")
 
@@ -162,6 +166,7 @@ def test_handwriting_label_inserted_by_htmx_is_visible(
     page.wait_for_function("document.documentElement.classList.contains('js-hw')")
 
     page.locator("#permission_denied svg.edit-icon-small").first.click()
+    wait_for_htmx(page)
     page.locator("#permission_denied form").evaluate("form => form.requestSubmit()")
     page.wait_for_selector("#permission_denied form", state="detached")
     page.wait_for_selector("#permission_denied .editorial-403-title .hw-svg")
@@ -219,6 +224,7 @@ def test_owner_switches_resume_language(page: Page, live_server, editorial_resum
 
     page.locator("#theme svg.edit-icon-small").first.click()
     page.select_option("#theme select#language", "de")
+    wait_for_htmx(page)
     with page.expect_navigation():
         page.click("#submit-theme")
 
