@@ -248,6 +248,10 @@ input[type="checkbox"]:checked::before {
     background: rgba(255, 255, 255, 0.72);
 }
 
+.theme-card[hidden] {
+    display: none;
+}
+
 .theme-card-selected {
     border-width: var(--border-thin);
 }

@@ -19,6 +19,18 @@ def seed(transactional_db, django_user_model):
     return {"owner": owner, "resume": resume}
 
 
+@pytest.fixture(autouse=True)
+def catalog_images(page: Page):
+    """Answer the catalog's preview images here instead of from jsonresume.org."""
+    page.route(
+        "https://jsonresume.org/**",
+        lambda route: route.fulfill(
+            content_type="image/svg+xml",
+            body='<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>',
+        ),
+    )
+
+
 def _admin_login(page: Page, live_server, username: str) -> None:
     page.goto(f"{live_server.url}/admin/login/")
     page.fill("#id_username", username)
@@ -88,6 +100,9 @@ def test_owner_previews_then_uses_catalog_json_resume_theme(
 
     page.get_by_label("Filter render theme catalog").fill("even")
     expect(page.locator("[data-theme-card]").filter(has_text="Even")).to_be_visible()
+    expect(
+        page.locator("[data-theme-card]").filter(has_text="jsonresume-theme-flat")
+    ).to_be_hidden()
 
     even_card = page.locator("[data-theme-card]").filter(
         has_text="jsonresume-theme-even"
@@ -97,7 +112,7 @@ def test_owner_previews_then_uses_catalog_json_resume_theme(
     )
 
     with page.expect_popup() as popup_info:
-        even_card.get_by_role("button", name="Preview render").click(force=True)
+        even_card.get_by_role("button", name="Preview render").click()
     preview = popup_info.value
     expect(preview.locator("h1", has_text="Even Preview")).to_be_visible()
     expect(preview.get_by_text("Jochen Example")).to_be_visible()
@@ -107,7 +122,7 @@ def test_owner_previews_then_uses_catalog_json_resume_theme(
         page.get_by_text("No JSON Resume render theme is selected yet.")
     ).to_be_visible()
 
-    even_card.get_by_role("button", name="Use render theme").click(force=True)
+    even_card.get_by_role("button", name="Use render theme").click()
     expect(page.get_by_text("Selected JSON Resume render theme:")).to_be_visible()
     expect(page.get_by_text("jsonresume-theme-even", exact=True)).to_be_visible()
 
@@ -152,7 +167,7 @@ def test_owner_sees_refusal_for_catalog_theme_that_is_not_installed(
         with page.context.expect_event(
             "response", lambda response: response.url.endswith("/even/preview/")
         ) as response_info:
-            even_card.get_by_role("button", name="Preview render").click(force=True)
+            even_card.get_by_role("button", name="Preview render").click()
     preview = popup_info.value
     assert response_info.value.status == 403
     expect(preview.get_by_text(refusal)).to_be_visible()
@@ -161,7 +176,7 @@ def test_owner_sees_refusal_for_catalog_theme_that_is_not_installed(
     with page.expect_response(
         lambda response: response.url.endswith("/even/use/")
     ) as response_info:
-        even_card.get_by_role("button", name="Use render theme").click(force=True)
+        even_card.get_by_role("button", name="Use render theme").click()
     assert response_info.value.status == 403
     expect(page.locator("p.error")).to_have_text(refusal)
     expect(
