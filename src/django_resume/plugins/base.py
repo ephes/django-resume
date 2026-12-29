@@ -45,6 +45,7 @@ from .editing import (
     InlineEditorMixin,
     LockedResumeMutationMixin,
     edit_revision_claims as edit_revision_claims,
+    forbid_anonymous_htmx,
     item_delete_is_current,
     set_edit_revision,
     signed_item_delete_url,
@@ -347,12 +348,16 @@ class SimpleAdmin(AdminEditorMixin, SimpleEditorMixin):
         urls = [
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/change/",
-                login_required(admin_view(require_GET(self.get_change_view))),
+                forbid_anonymous_htmx(
+                    login_required(admin_view(require_GET(self.get_change_view)))
+                ),
                 name=f"{plugin_name}-admin-change",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/post/",
-                login_required(admin_view(require_POST(self.post_view))),
+                forbid_anonymous_htmx(
+                    login_required(admin_view(require_POST(self.post_view)))
+                ),
                 name=f"{plugin_name}-admin-post",
             ),
         ]
@@ -577,12 +582,12 @@ class SimpleInline(InlineEditorMixin, SimpleEditorMixin):
             # flat
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/edit/",
-                login_required(require_GET(self.get_edit_view)),
+                forbid_anonymous_htmx(login_required(require_GET(self.get_edit_view))),
                 name=f"{plugin_name}-edit",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/edit/post/",
-                login_required(require_POST(self.post_view)),
+                forbid_anonymous_htmx(login_required(require_POST(self.post_view))),
                 name=f"{plugin_name}-post",
             ),
         ]
@@ -1151,27 +1156,31 @@ class ListAdmin(AdminEditorMixin, ListEditorMixin):
         urls = [
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/change/",
-                admin_view(require_GET(self.get_change_view)),
+                forbid_anonymous_htmx(admin_view(require_GET(self.get_change_view))),
                 name=f"{plugin_name}-admin-change",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/item/post/",
-                admin_view(require_POST(self.post_item_view)),
+                forbid_anonymous_htmx(admin_view(require_POST(self.post_item_view))),
                 name=f"{plugin_name}-admin-item-post",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/add/",
-                admin_view(require_GET(self.get_add_item_form_view)),
+                forbid_anonymous_htmx(
+                    admin_view(require_GET(self.get_add_item_form_view))
+                ),
                 name=f"{plugin_name}-admin-item-add",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/delete/<django_resume_item_id:item_id>/",
-                admin_view(require_delete_methods(self.delete_item_view)),
+                forbid_anonymous_htmx(
+                    admin_view(require_delete_methods(self.delete_item_view))
+                ),
                 name=f"{plugin_name}-admin-item-delete",
             ),
             path(
                 f"<int:resume_id>/plugin/{plugin_name}/flat/post/",
-                admin_view(require_POST(self.post_flat_view)),
+                forbid_anonymous_htmx(admin_view(require_POST(self.post_flat_view))),
                 name=f"{plugin_name}-admin-flat-post",
             ),
         ]

@@ -103,6 +103,11 @@ Fixes
 * Say so when saving, deleting or opening something in the editor fails: the
   server cannot be reached, answers with an error, or the item was changed in
   the meantime. The editor did nothing and showed nothing. The input stays.
+* Keep the input when the login has expired before a form is saved, inline, in the
+  Django admin and in the resume overview. The login page took the place of the
+  form, and the text was gone. Without a login, requests sent by htmx are now
+  answered with status 403 instead of a redirect; opening a page still leads to
+  the login page.
 * Ask before leaving a page with unsaved input, also when switching off the
   edit mode.
 * Show why a form was refused for the fields without a message: name, pronouns

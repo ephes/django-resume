@@ -61,6 +61,7 @@ from .formats.json_resume.themes import (
 from .interchange.coordinator import PathConflictError
 from .forms import JsonResumeImportForm, ResumeForm
 from .models import Resume, ResumeSnapshot
+from .plugins.editing import forbid_anonymous_htmx
 from .snapshots import (
     UnsupportedCharactersError,
     pdf_available,
@@ -85,6 +86,7 @@ def _resume_list_context(request: HttpRequest, **extra: Any) -> dict[str, Any]:
     return context
 
 
+@forbid_anonymous_htmx
 @login_required
 @require_http_methods(["GET", "POST"])
 def resume_list(request: HttpRequest) -> HttpResponse:
@@ -283,6 +285,7 @@ def _import_from_url(
     return result
 
 
+@forbid_anonymous_htmx
 @login_required
 @require_http_methods(["POST"])
 def import_json_resume(request: HttpRequest) -> HttpResponse:

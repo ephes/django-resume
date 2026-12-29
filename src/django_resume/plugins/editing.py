@@ -9,7 +9,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from functools import partial
+from functools import partial, wraps
 from typing import Any
 from urllib.parse import urlencode
 
@@ -17,7 +17,7 @@ from django import forms
 from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.db import router, transaction
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils.html import format_html
@@ -30,6 +30,27 @@ EDIT_REVISION_FIELD = "edit_revision"
 # form's fields (including its ``edit_revision``) to DELETE query strings, and a
 # shared name would let the item-scope token shadow the delete-scope token.
 DELETE_REVISION_FIELD = "delete_revision"
+
+
+def forbid_anonymous_htmx(view: Callable[..., HttpResponse]) -> Callable:
+    """Answer htmx requests without a login with 403 instead of the login page.
+
+    htmx follows the redirect to the login page and puts that page in the place of
+    the form, so everything entered is lost. After an error the form stays, and
+    ``edit.js`` shows a message. Boosted links open whole pages and still get the
+    login page. Apply it outside of the check that redirects.
+    """
+
+    @wraps(view)
+    def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        is_fragment = "HX-Request" in request.headers and (
+            "HX-Boosted" not in request.headers
+        )
+        if is_fragment and not request.user.is_authenticated:
+            raise PermissionDenied("Login required")
+        return view(request, *args, **kwargs)
+
+    return wrapped
 
 
 def edit_revision_claims(

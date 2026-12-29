@@ -213,3 +213,30 @@ def test_cover_item_text_entities_survive_unchanged_inline_saves(
         # Then the stored text does not change and no markup was injected
         assert stored_cover_item_text() == typed
     assert item.locator("script").count() == 0
+
+
+def test_text_stays_in_the_form_after_the_login_expired(
+    page_with_resume: Page, settings
+):
+    # Given an open form with unsaved text, whose owner is no longer logged in
+    settings.LOGIN_URL = "/admin/login/"
+    page = page_with_resume
+    page.click("a.underlined[href='/resume/john-doe/cv/']")
+    page.locator("#edit-mode").click()
+    page.locator("#about .edit-icon-small").click()
+    wait_for_htmx(page)
+    title = page.locator('#about [contenteditable="true"][data-field="title"]')
+    title.fill("Unsaved title")
+    page.context.clear_cookies(name="sessionid")
+
+    # When I save
+    messages = []
+    page.on("dialog", lambda dialog: (messages.append(dialog.message), dialog.accept()))
+    with page.expect_response("**/plugin/about/edit/post/"):
+        page.locator("#submit-about").click()
+    wait_for_htmx(page)
+
+    # Then a message says so, and the form still has the text instead of the login page
+    expect(title).to_have_text("Unsaved title")
+    expect(page.locator("#id_username")).to_have_count(0)
+    assert len(messages) == 1 and "Your changes were not saved" in messages[0]

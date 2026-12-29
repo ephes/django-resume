@@ -165,3 +165,48 @@ def test_overview_names_its_inputs_and_buttons(owner_client, resume):
         assert f'<input type="text" id="{name}" name="{name}"' in content
     assert 'aria-label="Create resume"' in content
     assert "django_resume/js/edit.js" in content
+
+
+def inline(plugin_name):
+    return plugin_registry.get_plugin(plugin_name).inline
+
+
+def admin(plugin_name):
+    return plugin_registry.get_plugin(plugin_name).admin
+
+
+HTMX_FORMS = {
+    "inline-open": ("get", lambda pk: inline("about").get_edit_url(pk)),
+    "inline-save": ("post", lambda pk: inline("about").get_post_url(pk)),
+    "inline-list": ("post", lambda pk: inline("cover").get_post_item_url(pk)),
+    "admin-simple": ("post", lambda pk: admin("about").get_change_post_url(pk)),
+    "admin-add": ("get", lambda pk: admin("cover").get_item_add_form_url(pk)),
+    "admin-item": ("post", lambda pk: admin("cover").get_change_item_post_url(pk)),
+    "admin-flat": ("post", lambda pk: admin("cover").get_change_flat_post_url(pk)),
+    "create": ("post", lambda pk: reverse("resume:list")),
+    "import": ("post", lambda pk: reverse("resume:json-resume-import")),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("name", HTMX_FORMS)
+def test_expired_login_does_not_replace_the_form_with_the_login_page(
+    client, resume, name
+):
+    # htmx follows a redirect and would put the login page where the form is.
+    resume.owner.save()
+    resume.save()
+    method, url = HTMX_FORMS[name]
+
+    response = client.generic(method.upper(), url(resume.pk), HTTP_HX_REQUEST="true")
+
+    assert response.status_code == 403
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("headers", [{}, {"HX-Request": "true", "HX-Boosted": "true"}])
+def test_opening_a_page_without_login_still_leads_to_the_login_page(client, headers):
+    response = client.get(reverse("resume:list"), headers=headers)
+
+    assert response.status_code == 302
+    assert "login" in response.url

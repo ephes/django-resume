@@ -123,10 +123,11 @@ form submit event, including keyboard and ``requestSubmit()`` submissions.
 Normal browser validation still applies. Reconnecting an editor (for example,
 after an HTMX move) keeps one set of save, checkbox and image listeners.
 
-If a request fails, a message says so and the form keeps your input. Leaving the
-page with unsaved input asks for confirmation. All of this, like the names of the
-edit icons for screen readers and their keyboard operation, comes from
-``edit.js``; editing needs JavaScript, reading the pages does not.
+If a request fails, also because your login has expired, a message says so and
+the form keeps your input. Copy it before you reload the page and log in again.
+Leaving the page with unsaved input asks for confirmation. All of this, like the
+names of the edit icons for screen readers and their keyboard operation, comes
+from ``edit.js``; editing needs JavaScript, reading the pages does not.
 
 For avatar and signature images, the latest selected file owns the preview.
 Choosing another file or removing the editor cancels a pending preview read.

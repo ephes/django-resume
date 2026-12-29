@@ -58,6 +58,8 @@ string, so links with an access token still work.
 
    **Behavior**:
 
+   - Without a login, redirects to the login page. Requests sent by htmx get a 403
+     (Forbidden) instead, except for boosted links, so the page keeps its form.
    - When requesting via ``GET``, displays a list of the user’s resumes and an empty
      :class:`~django_resume.views.ResumeForm` for creating a new resume.
    - When requesting via ``POST``, processes the submitted form data.
