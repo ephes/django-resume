@@ -565,10 +565,10 @@ a { color: inherit; }
   align-items: baseline;
   gap: var(--s-1);
 }
-.timeline-header-title { display: flex; flex-direction: column; gap: 0.1em; }
+.timeline-header-title { display: flex; flex-direction: column; gap: 0.1em; max-inline-size: 100%; }
 /* company headline + role grouped in their own tight stack, slightly larger */
 .timeline-head { --stack-space: var(--s-3); }
-.timeline-header-title h3 { margin: 0; font-weight: 700; font-size: 1.7rem; line-height: 1.05; }
+.timeline-header-title h3 { overflow-wrap: anywhere; margin: 0; font-weight: 700; font-size: 1.7rem; line-height: 1.05; }
 .timeline-entry > div:not(.timeline-head) {
   font-size: var(--s0);
   line-height: 1.2;

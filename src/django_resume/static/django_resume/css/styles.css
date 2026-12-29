@@ -314,6 +314,14 @@ svg {
     align-items: center; /* Aligns the title and the job badges vertically */
 }
 
+@media (max-width: 40rem) {
+    /* Long names and badges take a line of their own instead of widening the page. */
+    .timeline-header-title {
+        flex-wrap: wrap;
+        overflow-wrap: anywhere;
+    }
+}
+
 .year-span {
     top: var(--s1);
     right: 0;

@@ -61,6 +61,16 @@
       background: #94a3b8;
     }
 
+    /* Formatted text: Tailwind removes the look of lists, links and headings */
+    .prose ul { list-style: disc; padding-left: 1.25rem; }
+    .prose a { text-decoration: underline; }
+    .prose :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+
+    /* Break long words on small screens instead of widening the page */
+    @media (max-width: 639px) {
+      body { overflow-wrap: anywhere; }
+    }
+
     /* Print styles */
     @media print {
       .print\\:hidden { display: none !important; }

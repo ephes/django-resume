@@ -20,6 +20,7 @@ from ...interchange.coordinator import (
 from ...interchange.conflicts import detect_path_conflicts
 from ...interchange.pointer import get_pointer, has_pointer, validate_pointer
 from ...interchange.report import ImportReport
+from ...forms import validate_resume_slug
 from ...models import Resume
 from ...theme_names import is_valid_theme_name
 from ...plugins import plugin_registry
@@ -363,6 +364,10 @@ def _validate_resume_metadata(*, slug: str, name: str) -> None:
         raise JsonResumeImportError(
             f"Invalid resume slug {slug!r}", field="slug"
         ) from exc
+    try:
+        validate_resume_slug(slug)
+    except ValidationError as exc:
+        raise JsonResumeImportError(exc.messages[0], field="slug") from exc
 
     name_max_length = cast(int, Resume._meta.get_field("name").max_length)
     if len(name) > name_max_length:

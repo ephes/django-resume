@@ -415,8 +415,10 @@
   .cover-signature-hw .hw-ink-group { visibility: visible !important; }
   .cover-signature-hw .hw-pen { stroke-dashoffset: 0 !important; animation: none !important; }
 
-  /* never split the letter card across a page break for the current one-pager */
-  .cover-card { break-inside: avoid; }
+  /* a letter longer than one page continues on the next one, but never within a
+     paragraph; keeping the card together would leave the first page empty */
+  .cover-para,
+  .cover-sign { break-inside: avoid; }
 
   /* full-bleed creme like the reference: the tablet rule
      (@container editorial (min-width:46rem)) narrows the sheet to a peek width at

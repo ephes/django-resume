@@ -32,6 +32,9 @@
     {% for error in form.level.errors %}
       <p class="error">{{ error|escape }}</p>
     {% endfor %}
+    {% for error in form.note.errors %}
+      <p class="error">{{ error|escape }}</p>
+    {% endfor %}
   </div>
   <button id="{{ plugin_name }}-submit-item-{{ form.item_id }}" type="submit">
     <svg class="edit-icon-small">

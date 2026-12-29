@@ -19,6 +19,128 @@ function plainEditorText(node) {
     return text;
 }
 
+/*
+ * The icons of the editor are svg elements that htmx listens to. Give them what a
+ * button has: a place in the tab order, a role, a name and the keyboard.
+ */
+const ICON_ACTIONS = {'#add': 'Add', '#edit': 'Edit', '#delete': 'Delete'};
+
+function makeOperable(element, name) {
+    element.setAttribute('role', 'button');
+    element.setAttribute('tabindex', '0');
+    if (!element.hasAttribute('aria-label')) element.setAttribute('aria-label', name);
+}
+
+function iconName(icon) {
+    const action = ICON_ACTIONS[icon.querySelector('use')?.getAttribute('href')] || 'Edit';
+    // An add icon sits next to the entries, so only the section heading names it.
+    let scope = action === 'Add' ? icon.closest('section') : icon.parentElement;
+    let heading = scope?.querySelector('h1, h2, h3');
+    while (!heading && scope && !scope.id) {
+        scope = scope.parentElement;
+        heading = scope?.querySelector('h1, h2, h3');
+    }
+    const title = heading?.textContent.trim().replace(/\s+/g, ' ');
+    return title ? `${action}: ${title}` : action;
+}
+
+const fieldLabel = (name) => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
+
+function describeControls(root) {
+    const find = (selector) => [
+        ...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+    find('svg[hx-get], svg[hx-delete]').forEach(icon => makeOperable(icon, iconName(icon)));
+    find('[contenteditable="true"][data-field]').forEach(field => {
+        field.setAttribute('role', 'textbox');
+        if (field.dataset.type === 'html') field.setAttribute('aria-multiline', 'true');
+        if (!field.hasAttribute('aria-label')) {
+            field.setAttribute('aria-label', fieldLabel(field.dataset.field));
+        }
+    });
+    find('form[hx-post] input[name]:not([type="hidden"])').forEach(input => {
+        if (!input.labels.length && !input.hasAttribute('aria-label')) {
+            input.setAttribute('aria-label', fieldLabel(input.name));
+        }
+    });
+    find('button[type="submit"]').forEach(button => {
+        if (!button.textContent.trim() && !button.title && !button.hasAttribute('aria-label')) {
+            button.setAttribute('aria-label', 'Save');
+        }
+    });
+}
+
+// Sent by htmx for the page itself and for every piece of content it adds.
+document.addEventListener('htmx:load', event => describeControls(event.detail.elt));
+
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (!event.target.matches?.('svg[role="button"], .editable-avatar[role="button"]')) return;
+    event.preventDefault();
+    if (!event.repeat) {
+        event.target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+    }
+});
+
+
+/*
+ * htmx replaces nothing if a request fails, so without a message the button seems
+ * to do nothing. The form stays on the page with everything that was entered.
+ */
+function reportFailure(event, reason) {
+    const {verb} = event.detail.requestConfig;
+    const outcome = verb === 'get' ? 'This could not be opened'
+        : verb === 'delete' ? 'Nothing was deleted' : 'Your changes were not saved';
+    window.alert(`${outcome}: ${reason}`);
+}
+
+document.addEventListener('htmx:sendError', event =>
+    reportFailure(event, 'the server could not be reached. Check your connection and try again.'));
+
+document.addEventListener('htmx:responseError', event => {
+    const {xhr} = event.detail;
+    if (xhr.status === 409 && xhr.responseText) {
+        window.alert(xhr.responseText);
+        return;
+    }
+    reportFailure(event, `the server answered with status ${xhr.status}. `
+        + 'Try again. If that does not help, copy what you entered, reload the page and log in again.');
+});
+
+
+// Forms with input that has not been saved. Saving replaces the form on the page.
+const editedForms = new Set();
+const hasUnsavedInput = () => [...editedForms].some(form => form.isConnected);
+const formOf = (element) =>
+    element.closest?.('editable-form') || element.closest?.('form[hx-post]');
+
+function markEdited(element) {
+    const form = formOf(element);
+    if (form) editedForms.add(form);
+}
+
+document.addEventListener('input', event => markEdited(event.target));
+
+// Some forms reload the page once they are saved, before they are replaced.
+document.addEventListener('htmx:beforeOnLoad', event => {
+    if (event.detail.xhr.status < 400) editedForms.delete(formOf(event.target));
+});
+
+// A refused form comes back with its input, which is still not saved.
+document.addEventListener('htmx:load', event =>
+    event.detail.elt.querySelectorAll('.error, .errorlist, .text-red-600').forEach(markEdited));
+
+window.addEventListener('beforeunload', event => {
+    if (hasUnsavedInput()) event.preventDefault();
+});
+
+// Boosted links replace the page without unloading it.
+document.addEventListener('htmx:beforeRequest', event => {
+    if (event.detail.boosted && hasUnsavedInput()
+        && !window.confirm('Leave this page without saving your changes?')) {
+        event.preventDefault();
+    }
+});
+
 class EditableForm extends HTMLElement {
     constructor() {
         super();
@@ -131,6 +253,7 @@ class EditableForm extends HTMLElement {
         }, {once: true});
 
         const addEventListenersToPreviewElement = (previewElement) => {
+            makeOperable(previewElement, 'Choose image');
             previewElement.addEventListener('click', () => {
                 fileInput.click();
             }, options);
@@ -165,9 +288,10 @@ class EditableForm extends HTMLElement {
                 const result = event.target.result;
 
                 previewElements.forEach((previewElement) => {
-                    if (previewElement.tagName.toLowerCase() === 'svg') {
+                    if (previewElement.tagName.toLowerCase() !== 'img') {
                         const imgElement = document.createElement('img');
                         imgElement.classList = previewElement.classList;
+                        imgElement.alt = '';
                         imgElement.dataset.field = previewElement.dataset.field;
                         imgElement.src = result;
 
@@ -208,7 +332,10 @@ class EditableForm extends HTMLElement {
                 const dataTransfer = new DataTransfer();
                 dataTransfer.items.add(file);
                 fileInput.files = dataTransfer.files;
-                if (fileInput.files[0] === file) return true;
+                if (fileInput.files[0] === file) {
+                    markEdited(fileInput);
+                    return true;
+                }
             } catch (error) {
                 // Unsupported browsers must retain the submitted selection/preview.
             }
@@ -318,6 +445,7 @@ class BadgeEditor extends HTMLElement {
             clear.addEventListener('click', event => {
                 event.preventDefault();
                 hidden.value = '[]';
+                markEdited(this);
                 this.render();
             }, options);
             this.append(clear);
@@ -373,6 +501,7 @@ class BadgeEditor extends HTMLElement {
             badges.splice(index, 1);
             li.remove();
             hidden.value = JSON.stringify(badges);
+            markEdited(this);
             this.showError('');
         }, options);
         ready = true;

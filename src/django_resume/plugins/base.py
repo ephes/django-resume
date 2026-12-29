@@ -767,13 +767,18 @@ class ListItemFormMixin(forms.Form):
         """
         Return ``next_position`` for a new item, because several add forms can be
         open with the same proposed position. Moving an existing item to the
-        position of another one stays an error.
+        position of another one stays an error, but imported items can share a
+        position and keep it while other fields change.
         """
         item_id = self.cleaned_data.get("id")
-        if any(item["id"] == item_id for item in self.existing_items):
-            raise forms.ValidationError(
-                f"Position must be unique - take {next_position} instead."
-            )
+        position = self.cleaned_data.get("position") or 0
+        for item in self.existing_items:
+            if item["id"] == item_id:
+                if item.get("position") == position:
+                    return position
+                raise forms.ValidationError(
+                    f"Position must be unique - take {next_position} instead."
+                )
         return next_position
 
 

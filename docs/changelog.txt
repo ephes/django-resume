@@ -98,6 +98,35 @@ Fixes
   position was taken in the meantime gets the next free position instead of a
   form that returned without a visible error. Moving an existing item to a taken
   position is still an error.
+* Say so when saving, deleting or opening something in the editor fails: the
+  server cannot be reached, answers with an error, or the item was changed in
+  the meantime. The editor did nothing and showed nothing. The input stays.
+* Ask before leaving a page with unsaved input, also when switching off the
+  edit mode.
+* Show why a form was refused for the fields without a message: name, pronouns
+  and tagline in all themes, the note of a language in ``plain`` and
+  ``editorial``, and the school link, degree, field of study and cover title in
+  ``editorial``.
+* Edit list items that share a position after an import. Every save was refused
+  without a message. Moving an item to a taken position is still an error.
+* Make the edit icons, the image placeholders and the text fields of the editor
+  usable with the keyboard and name them for screen readers. In the ``headwind``
+  theme the edit buttons are now visible on touch screens and with keyboard focus.
+* Show the preview of a first image in the ``headwind`` theme, and stop loading
+  the editor script twice on its cover page.
+* Keep pages and forms within the width of a phone: long names and badges
+  wrap, and form fields are no longer wider than the screen. The resume overview
+  wraps long names instead of cutting off the links to the pages and files.
+* Show lists, links and headings in formatted text of the ``headwind`` theme.
+* Print cover letters of the ``editorial`` theme that are longer than one page
+  from the first page on, instead of leaving that page empty below the header.
+  Section headings in ``plain`` stay with their content.
+* Show the CV link in the Django admin right after a token is added or replaced.
+  Fix the "History" button on the admin pages of the plugins.
+* Refuse ``cv`` as the slug of a new resume, also in the Django admin and in
+  ``import_json_resume``. Its CV page redirected to itself without end, because
+  ``/cv/<slug>/`` is the old address of a CV.
+* Uncheck "Edit Mode" when going back to the page without it.
 * Load pages opened from the resume overview completely, so they use the
   stylesheets of their own theme without a reload.
 * Encode non-ASCII characters in JSON Resume import URLs and redirects instead

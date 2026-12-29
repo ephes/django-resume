@@ -6,6 +6,7 @@ from django.db import OperationalError, router
 from django.core.exceptions import ValidationError
 from django.http import HttpRequest
 
+from .forms import validate_resume_slug
 from .models import Resume
 from .plugins import plugin_registry
 from .plugins.base import Plugin, URLPatterns, set_edit_revision
@@ -40,6 +41,13 @@ class ResumeAdminForm(forms.ModelForm):
             set_edit_revision(
                 self, self.instance, "root-admin", "document", self.original_document
             )
+
+    def clean_slug(self) -> str:
+        slug = self.cleaned_data["slug"]
+        # Existing resumes with such a slug stay editable.
+        if self.instance._state.adding or slug != self.instance.slug:
+            validate_resume_slug(slug)
+        return slug
 
 
 class ResumeAdmin(admin.ModelAdmin):

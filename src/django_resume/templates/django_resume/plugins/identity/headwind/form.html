@@ -43,6 +43,9 @@
               data-field="name"
               placeholder="Your name"
             >{{ form.name.value }}</h2>
+            {% for error in form.name.errors %}
+              <p class="mt-1 text-sm text-red-600">{{ error|escape }}</p>
+            {% endfor %}
           </div>
           <div>
             <label class="block text-sm font-medium text-slate-700 mb-2">Pronouns</label>
@@ -52,6 +55,9 @@
               data-field="pronouns"
               placeholder="they/them"
             >{{ form.pronouns.value }}</div>
+            {% for error in form.pronouns.errors %}
+              <p class="mt-1 text-sm text-red-600">{{ error|escape }}</p>
+            {% endfor %}
           </div>
         </div>
 
@@ -64,6 +70,9 @@
             data-field="tagline"
             placeholder="A brief description about yourself"
           >{{ form.tagline.value }}</p>
+          {% for error in form.tagline.errors %}
+            <p class="mt-1 text-sm text-red-600">{{ error|escape }}</p>
+          {% endfor %}
         </div>
 
         <!-- Location -->

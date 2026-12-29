@@ -128,11 +128,18 @@ class HTMLLinkWidget(forms.Widget):
         )
 
 
+class CvLinkField(forms.CharField):
+    """Shows the current link in a submitted form too, although it is never submitted."""
+
+    def bound_data(self, data: Any, initial: Any) -> Any:
+        return self.initial
+
+
 class TokenItemForm(ListItemFormMixin, forms.Form):
     token = forms.CharField(max_length=255, required=True, label="Token")
     receiver = forms.CharField(max_length=255)
     created = forms.DateTimeField(widget=forms.HiddenInput(), required=False)
-    cv_link = forms.CharField(required=False, label="CV Link", widget=HTMLLinkWidget())
+    cv_link = CvLinkField(required=False, label="CV Link", widget=HTMLLinkWidget())
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -202,6 +209,11 @@ class TokenItemForm(ListItemFormMixin, forms.Form):
         if cleaned_data is None:
             return {}
         cleaned_data.pop("cv_link", None)  # Remove 'cv_link' from cleaned_data
+        if not self.errors:
+            # The form is shown again after saving, with the link of the new token.
+            # A refused form keeps the link that works.
+            self.token = cleaned_data["token"]
+            self.generate_cv_link(self.resume)
         return cleaned_data
 
 

@@ -4,10 +4,10 @@
       <label class="with-icon cluster">
         {% if not show_edit_button %}
           <input class="large-checkbox" type="checkbox" id="edit-mode"
-                 onclick="window.location.href='{{ edit_url }}'">
+                 onclick="window.location.href='{{ edit_url }}'; return false;">
         {% else %}
           <input class="large-checkbox" type="checkbox" checked id="edit-mode"
-                 onclick="window.location.href='{{ show_url }}'">
+                 onclick="window.location.href='{{ show_url }}'; return false;">
         {% endif %}
         Edit Mode
         <svg class="edit-icon">

@@ -238,6 +238,7 @@ class AdminEditorMixin(LockedResumeMutationMixin):
         return {
             "title": f"{self.plugin_verbose_name} for {resume.name}",
             "resume": resume,
+            "original": resume,  # for the breadcrumbs and the history link
             "opts": Resume._meta,
             # context for admin/change_form.html template
             "add": False,

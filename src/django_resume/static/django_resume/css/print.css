@@ -36,6 +36,10 @@ h1 {
     page-break-inside: avoid;
 }
 
+h2, h3 {
+    break-after: avoid;
+}
+
 .page-break-before {
     page-break-before: always;
 }

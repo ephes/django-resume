@@ -123,6 +123,11 @@ form submit event, including keyboard and ``requestSubmit()`` submissions.
 Normal browser validation still applies. Reconnecting an editor (for example,
 after an HTMX move) keeps one set of save, checkbox and image listeners.
 
+If a request fails, a message says so and the form keeps your input. Leaving the
+page with unsaved input asks for confirmation. All of this, like the names of the
+edit icons for screen readers and their keyboard operation, comes from
+``edit.js``; editing needs JavaScript, reading the pages does not.
+
 For avatar and signature images, the latest selected file owns the preview.
 Choosing another file or removing the editor cancels a pending preview read.
 If a preview cannot be read, the selected file and previous preview remain,
@@ -592,7 +597,8 @@ Create conflicts and stored images
 
 If another request claims a slug after the create form was validated, the form
 shows a slug conflict and retains your submitted name and slug. Choose another
-slug and retry; the winning resume and its owner are unchanged.
+slug and retry; the winning resume and its owner are unchanged. The slug ``cv`` is
+refused, because its pages would collide with the old CV address ``/cv/<slug>/``.
 
 Stored image dimension lookup admits at most 2 MiB plus one overflow byte and
 ignores storage size metadata. Oversized legacy/restored images raise

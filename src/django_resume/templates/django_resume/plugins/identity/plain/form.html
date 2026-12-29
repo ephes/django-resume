@@ -29,7 +29,16 @@
           <li contenteditable="true" data-field="pronouns">{{ form.pronouns.value }}</li>
         </ul>
       </div>
+      {% for error in form.name.errors %}
+        <p class="error">{{ error|escape }}</p>
+      {% endfor %}
+      {% for error in form.pronouns.errors %}
+        <p class="error">{{ error|escape }}</p>
+      {% endfor %}
       <p contenteditable="true" data-field="tagline">{{ form.tagline.value }}</p>
+      {% for error in form.tagline.errors %}
+        <p class="error">{{ error|escape }}</p>
+      {% endfor %}
 
       <div class="with-icon">
         <svg class="icon">

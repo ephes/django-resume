@@ -29,7 +29,7 @@ input {
     border: calc(0.7 * var(--border-thin)) solid var(--font-color);
     padding: var(--s-2);
     border-radius: var(--s-2);
-    min-width: 35ch;
+    min-width: min(35ch, 100%);
 }
 
 select {
@@ -45,7 +45,7 @@ select {
     border: calc(0.7 * var(--border-thin)) solid var(--font-color);
     padding: var(--s-2);
     border-radius: var(--s-2);
-    min-width: 35ch;
+    min-width: min(35ch, 100%);
     min-height: calc(7 * var(--s2));
 }
 
@@ -194,9 +194,7 @@ input[type="checkbox"]:checked::before {
 .resume-row-content {
     flex: 1 1 auto;
     min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
 }
 
 .resume-row-name {
@@ -321,6 +319,8 @@ input[type="checkbox"]:checked::before {
 
 .badge-name {
     margin-right: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .badge-delete-button {
@@ -348,6 +348,21 @@ input[type="checkbox"]:checked::before {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+/* The headwind theme shows its edit controls while the mouse is over a section.
+   Touch screens and the keyboard need them without that. */
+
+button.group-hover\:opacity-100:focus-visible,
+.group-hover\:opacity-100:has(button:focus-visible) {
+    opacity: 1 !important;
+}
+
+@media (hover: none) {
+    button.group-hover\:opacity-100,
+    .group-hover\:opacity-100:has(button) {
+        opacity: 1 !important;
+    }
 }
 
 /* htmx animations */

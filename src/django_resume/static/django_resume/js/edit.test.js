@@ -712,3 +712,153 @@ test('an untouched rich editor submits its original hidden value', () => {
     ]);
     owner.remove();
 });
+
+describe('editor controls and failed requests', () => {
+    const announce = (type, target, detail) => target.dispatchEvent(
+        new CustomEvent(type, {bubbles: true, cancelable: true, detail}));
+    const load = (html) => {
+        document.body.innerHTML = html;
+        announce('htmx:load', document.body, {elt: document.body});
+    };
+    const leave = () => {
+        const event = new Event('beforeunload', {cancelable: true});
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    const fail = (type, verb, xhr = {}) =>
+        announce(type, document.body, {xhr, requestConfig: {verb}});
+
+    beforeEach(() => {
+        vi.spyOn(window, 'alert').mockImplementation(() => {});
+        vi.spyOn(window, 'confirm').mockReturnValue(false);
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+        document.body.replaceChildren();
+    });
+
+    test('icons are named buttons that react to the keyboard', () => {
+        load(`<section>
+            <div class="cluster"><h2> Work </h2><svg hx-get="/f"><use href="#edit"></use></svg></div>
+            <svg id="add-icon" hx-get="/a"><use href="#add"></use></svg>
+            <div id="item-1"><h3>Example Ltd</h3>
+              <svg hx-get="/i"><use href="#edit"></use></svg>
+              <svg hx-delete="/d"><use href="#delete"></use></svg></div>
+            <div id="item-2"><p>Untitled</p><svg hx-get="/j"><use href="#edit"></use></svg></div>
+        </section>`);
+        const icons = screen.getAllByRole('button');
+        expect(icons.map(icon => icon.getAttribute('aria-label'))).toEqual(
+            ['Edit: Work', 'Add: Work', 'Edit: Example Ltd', 'Delete: Example Ltd', 'Edit']);
+        const clicked = vi.fn();
+        icons[2].addEventListener('click', clicked);
+        for (const key of ['Enter', ' ', 'a']) fireEvent.keyDown(icons[2], {key});
+        expect(icons[2]).toHaveAttribute('tabindex', '0');
+        expect(clicked).toHaveBeenCalledTimes(2);
+    });
+
+    test('editable fields, title inputs and save buttons have names', () => {
+        load(`<form hx-post="/t"><input type="hidden" name="edit_revision"><input name="title">
+              <button type="submit"><svg></svg></button></form>
+            <editable-form><form hx-post="/p"></form>
+              <h3 contenteditable="true" data-field="company_name">Example</h3>
+              <button type="submit">Save Entry</button></editable-form>`);
+        expect(screen.getByRole('textbox', {name: 'Title'})).toBeInTheDocument();
+        expect(screen.getByRole('textbox', {name: 'Company name'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Save'})).toBeInTheDocument();
+        expect(screen.getByRole('button', {name: 'Save Entry'})).toBeInTheDocument();
+    });
+
+    test('failed requests are reported', () => {
+        fail('htmx:sendError', 'post');
+        expect(window.alert.mock.lastCall[0]).toMatch(/changes were not saved.*could not be reached/);
+        fail('htmx:responseError', 'post', {status: 500, responseText: '<h1>trace</h1>'});
+        expect(window.alert.mock.lastCall[0]).toMatch(/changes were not saved.*status 500/);
+        fail('htmx:responseError', 'delete', {status: 403});
+        expect(window.alert.mock.lastCall[0]).toMatch(/Nothing was deleted.*status 403/);
+        fail('htmx:responseError', 'get', {status: 404});
+        expect(window.alert.mock.lastCall[0]).toMatch(/could not be opened.*status 404/);
+        fail('htmx:responseError', 'delete', {status: 409, responseText: 'This item changed.'});
+        expect(window.alert).toHaveBeenLastCalledWith('This item changed.');
+    });
+
+    test('unsaved input is not lost without a question', () => {
+        const html = `<editable-form><form hx-post="/p"></form>
+            <p contenteditable="true" data-field="text">Old</p></editable-form>`;
+        load(html);
+        expect(leave()).toBe(false);
+        const form = document.querySelector('form');
+        fireEvent.input(document.querySelector('p'));
+        expect(leave()).toBe(true);
+
+        const boosted = () => announce('htmx:beforeRequest', document.body, {boosted: true});
+        expect(boosted()).toBe(false);
+        window.confirm.mockReturnValue(true);
+        expect(boosted()).toBe(true);
+        expect(announce('htmx:beforeRequest', form, {boosted: false})).toBe(true);
+
+        // A failed save keeps the input, a successful one may reload the page.
+        announce('htmx:beforeOnLoad', form, {xhr: {status: 500}});
+        expect(leave()).toBe(true);
+        announce('htmx:beforeOnLoad', form, {xhr: {status: 200}});
+        expect(leave()).toBe(false);
+
+        // A refused form returns with the input and a message.
+        load(html);
+        const refused = document.querySelector('editable-form');
+        refused.insertAdjacentHTML('beforeend', '<p class="error">Required</p>');
+        announce('htmx:load', refused, {elt: refused});
+        expect(leave()).toBe(true);
+        refused.remove();
+        expect(leave()).toBe(false);
+
+        // The same for a form inside the content that comes back.
+        load(`<section>${html}</section>`);
+        expect(leave()).toBe(false);
+        document.querySelector('editable-form')
+            .insertAdjacentHTML('beforeend', '<p class="error">Invalid</p>');
+        const section = document.querySelector('section');
+        announce('htmx:load', section, {elt: section});
+        expect(leave()).toBe(true);
+    });
+
+    test.each([['Delete Python', '["Python"]'], ['Clear badges', 'broken']])(
+        'badges changed with "%s" count as unsaved input', (name, value) => {
+            load(`<editable-form><form hx-post="/p"><input type="hidden" id="b" value='${value}'>
+                </form><badge-editor input-field-id="b"></badge-editor></editable-form>`);
+            expect(leave()).toBe(false);
+            fireEvent.click(screen.getByRole('button', {name}));
+            expect(leave()).toBe(true);
+        });
+
+    test('a dropped image counts as unsaved input', () => {
+        load(`<editable-form><form><input type="file" name="avatar_img"></form>
+            <div class="editable-avatar" data-field="avatar_img"></div></editable-form>`);
+        const file = new File(['x'], 'x.png', {type: 'image/png'});
+        vi.stubGlobal('DataTransfer', class {
+            files = [];
+            items = {add: added => this.files.push(added)};
+        });
+        Object.defineProperty(document.querySelector('[type="file"]'), 'files',
+            {value: null, writable: true});
+        expect(leave()).toBe(false);
+        fireEvent.drop(screen.getByRole('button', {name: 'Choose image'}),
+            {dataTransfer: {files: [file]}});
+        vi.unstubAllGlobals();
+        expect(leave()).toBe(true);
+    });
+
+    test('a chosen image is shown even if the placeholder is no svg', async () => {
+        load(`<editable-form><form><input type="file" name="avatar_img"></form>
+            <div class="editable-avatar" data-field="avatar_img"></div></editable-form>`);
+        const placeholder = screen.getByRole('button', {name: 'Choose image'});
+        const input = document.querySelector('[type="file"]');
+        const opened = vi.spyOn(input, 'click').mockImplementation(() => {});
+        fireEvent.keyDown(placeholder, {key: 'Enter'});
+        expect(opened).toHaveBeenCalledTimes(1);
+        const file = new File(['x'], 'x.png', {type: 'image/png'});
+        Object.defineProperty(input, 'files', {value: [file]});
+        fireEvent.change(input);
+        await vi.waitFor(() => expect(document.querySelector('img.editable-avatar')?.src)
+            .toMatch(/^data:image\/png/));
+    });
+});
