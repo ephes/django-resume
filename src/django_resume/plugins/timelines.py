@@ -220,6 +220,7 @@ class TimelineMixin:
     verbose_name: str
     inline: ListInline
     template_class: type[ThemedTemplates] = TimelineThemedTemplates
+    flat_form_class = TimelineFlatForm
     link_fields: tuple[str, ...] = ("company_url",)
 
     @staticmethod

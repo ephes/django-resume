@@ -1,9 +1,11 @@
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Union, cast
 
+from django.apps import apps
 from django.urls import URLPattern, clear_url_caches
 from django.views.decorators.cache import never_cache
 
 if TYPE_CHECKING:
+    from ..apps import ResumeConfig
     from .base import Plugin
 
 PluginStore = dict[str, "Plugin"]
@@ -59,6 +61,9 @@ class PluginRegistry:
         self.register_plugin_list([plugin_class])
 
     def register_plugin_list(self, plugin_classes: list) -> None:
+        # The import below fixes the page routes, so the pages have to be there.
+        config = cast("ResumeConfig", apps.get_app_config("django_resume"))
+        config.register_builtins()
         from ..urls import urlpatterns
 
         plugins = self.plugins.copy()

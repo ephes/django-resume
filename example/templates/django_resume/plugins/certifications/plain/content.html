@@ -10,7 +10,7 @@
       {% include certifications.templates.item %}
     {% endfor %}
   </div>
-  {% if not certifications.ordered_entries %}
+  {% if not certifications.ordered_entries and not show_edit_button %}
     <p class="no-certifications">No certifications added yet.</p>
   {% endif %}
 </section>

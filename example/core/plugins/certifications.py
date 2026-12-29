@@ -90,6 +90,7 @@ class CertificationFlatForm(forms.Form):
 class CertificationsPlugin(ListPlugin):
     name: str = "certifications"
     verbose_name: str = "Certifications"
+    flat_form_class = CertificationFlatForm
 
     # AI prompt for LLM-based content generation
     prompt = """

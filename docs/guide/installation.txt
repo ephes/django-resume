@@ -16,6 +16,19 @@ commands and the lock's environment-specific dependency audit.
 Installation
 ------------
 
+The steps add django-resume to a Django project. If you do not have one yet,
+create it in an empty directory. Installing django-resume also installs Django:
+
+.. code-block:: sh
+
+    python3 -m venv .venv
+    source .venv/bin/activate
+    python -m pip install django-resume
+    django-admin startproject mysite .
+
+The settings are then in ``mysite/settings.py`` and the URLs in
+``mysite/urls.py``.
+
 1. Install with **pip**:
 
    .. code-block:: sh
@@ -30,42 +43,74 @@ Installation
 
        python -m pip install "django-resume[pdf]"
 
+   Version 0.5.0 has neither this extra nor frozen versions. It also needs a
+   Django version before 6, because adding a CV token in the Django admin fails
+   with a server error otherwise:
+
+   .. code-block:: sh
+
+       python -m pip install django-resume==0.5.0 "django<6"
+
 2. Add django-resume to your ``INSTALLED_APPS``:
 
    .. code-block:: python
 
        INSTALLED_APPS = [
-           ...,
+           # ... your other apps ...
            "django_resume",
-           ...,
        ]
 
-3. Include the URLs in the ``urls.py`` of your project:
+3. Add these settings, unless your project already has them. Uploaded images
+   need the first two; without them an image is stored next to ``manage.py`` and
+   does not appear on the page. Visitors who are not logged in are sent to
+   ``LOGIN_URL``; if your project has no login page of its own, the one of the
+   Django admin works:
 
    .. code-block:: python
 
+       MEDIA_URL = "/media/"
+       MEDIA_ROOT = BASE_DIR / "media"
+       LOGIN_URL = "/admin/login/"
+
+4. Include the URLs in the ``urls.py`` of your project:
+
+   .. code-block:: python
+
+       from django.conf import settings
+       from django.conf.urls.static import static
+       from django.contrib import admin
        from django.urls import include, path
 
        urlpatterns = [
-           ...,
+           # ... your other URLs ...
+           path("admin/", admin.site.urls),
            path("resume/", include("django_resume.urls")),
-       ]
+       ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
 
-4. Create the database tables:
+   ``static()`` serves uploaded images only while ``DEBUG`` is on. In production
+   your web server has to do that; see below.
+
+5. Create the database tables and, if you do not have a user yet, one to log in
+   with:
 
    .. code-block:: sh
 
        python manage.py migrate
+       python manage.py createsuperuser
 
-5. Log in and open ``/resume/`` to create your first resume. The page redirects
-   anonymous visitors to ``LOGIN_URL``. If your project has no login page of its
-   own, the one of the Django admin works:
+6. Start the development server, open http://localhost:8000/resume/, log in and
+   create your first resume:
 
-   .. code-block:: python
+   .. code-block:: sh
 
-       LOGIN_URL = "/admin/login/"
+       python manage.py runserver
 
-Uploaded images need ``MEDIA_ROOT`` and ``MEDIA_URL``; see below.
+   The overview then links to its pages. Turn on "Edit Mode" on a page to fill it.
+
+The cover page is public. The CV page is not: until you change that, visitors
+without an access link get the "403" page. Open the resume in the Django admin
+and follow the link "Edit CV Token". There you can add a token, which
+gives you a link to share, or switch off "Token Required" to make the CV public.
 
 django-resume's editable templates load HTMX where needed. You do not need to
 install or configure django-htmx to use the built-in editing views.

@@ -18,11 +18,12 @@ Tutorial: Creating a List Plugin
 .. admonition:: Working Example Available
 
    A complete certifications plugin implementation is already included in the django-resume 
-   example project. To see it in action, enable example plugins in your settings:
+   example project. To see it in action, set up the :doc:`example_project` and enable
+   the example plugins in its settings (this has no effect in your own project):
    
    .. code-block:: python
    
-      # settings.py
+      # example/example/settings.py
       DJANGO_RESUME_ENABLE_EXAMPLE_PLUGINS = True
    
    Then restart your server to see the certifications and motto plugins.
@@ -67,15 +68,13 @@ Create a new Django app or module in your project for custom plugins:
 
 .. code-block:: bash
 
-   # If you don't have a plugins app yet, create one
+   # Skip this if you created the app in the tutorial for simple plugins
    python manage.py startapp plugins
-   
-   # Or create a simple module directory
-   mkdir myproject/plugins
-   touch myproject/plugins/__init__.py
-   touch myproject/plugins/certifications.py
 
-For this tutorial, we'll assume you have a ``plugins`` app or module in your project.
+The plugin goes into the new file ``plugins/certifications.py``. If you prefer a
+package without an app of its own, see step 2 and "Option B" in
+:doc:`creating_simple_plugins`.
+
 The plugin code lives in your repository, not in the database.
 
 Step 3: Define the Data Model Forms
@@ -190,6 +189,8 @@ Now let's create the main plugin class:
    class CertificationsPlugin(ListPlugin):
        name: str = "certifications"
        verbose_name: str = "Certifications"
+       # Shows the initial section title until one is saved
+       flat_form_class = CertificationFlatForm
        
        # AI prompt for LLM-based content generation
        prompt = """
@@ -219,6 +220,20 @@ Create the template directory structure:
    # Create templates in your project's template directory
    mkdir -p templates/django_resume/plugins/certifications/plain
 
+Django has to look for templates in this directory. A new project does not do
+that yet, so add it to ``DIRS`` in ``settings.py`` and keep the other entries:
+
+.. code-block:: python
+
+   # settings.py
+   TEMPLATES = [
+       {
+           "BACKEND": "django.template.backends.django.DjangoTemplates",
+           "DIRS": [BASE_DIR / "templates"],
+           # ... keep the other entries ...
+       },
+   ]
+
 **Main Content Template**
 
 .. code-block:: html
@@ -236,7 +251,7 @@ Create the template directory structure:
          {% include certifications.templates.item %}
        {% endfor %}
      </div>
-     {% if not certifications.ordered_entries %}
+     {% if not certifications.ordered_entries and not show_edit_button %}
        <p class="no-certifications">No certifications added yet.</p>
      {% endif %}
    </section>
@@ -400,6 +415,21 @@ Register your custom plugin using one of these methods:
            
            plugin_registry.register(CertificationsPlugin)
 
+If this file already registers the plugin of another tutorial, keep that and add
+the two lines for this one.
+
+Make sure your ``plugins`` app is added to ``INSTALLED_APPS`` in your ``settings.py``,
+with version 0.5.0 after ``django_resume``:
+
+.. code-block:: python
+
+   # settings.py
+   INSTALLED_APPS = [
+       # ... other apps ...
+       'django_resume',
+       'plugins',  # Your custom plugins app
+   ]
+
 Step 7: Add Plugin to Resume Template
 =====================================
 
@@ -417,6 +447,10 @@ setting) and add your plugin after the built-in sections:
      {% include certifications.templates.main %}
    {% endblock %}
 
+If the file already exists from another tutorial, only add the ``include`` line.
+Version 0.5.0 has no ``main`` block; there, copy the template from django-resume
+and add the line before ``</main>``.
+
 Step 8: Test Your Plugin
 ========================
 
@@ -424,7 +458,8 @@ Step 8: Test Your Plugin
 
    python manage.py runserver
 
-Test adding, editing, and deleting certifications in both admin and inline modes.
+Open the CV page of your resume, ``/resume/<slug>/cv/``. Test adding, editing, and
+deleting certifications in both admin and inline modes.
 
 Key Concepts for List Plugins
 =============================

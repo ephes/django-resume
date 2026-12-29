@@ -4,6 +4,7 @@ from django.apps import AppConfig
 class ResumeConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
     name = "django_resume"
+    _builtins_registered = False
 
     @staticmethod
     def register_pages() -> None:
@@ -39,7 +40,23 @@ class ResumeConfig(AppConfig):
             ]
         )
 
-    def ready(self) -> None:
+    def register_builtins(self) -> None:
+        """Register pages and built-in plugins once, whoever comes first.
+
+        Called by ``ready()`` and by the plugin registry, because an app listed
+        before ``django_resume`` registers its plugins before this ``ready()``.
+        """
+        if self._builtins_registered:
+            return
+        # Set first: registering the built-in plugins gets back here.
+        self._builtins_registered = True
+        try:
+            self._register_builtins()
+        except BaseException:
+            self._builtins_registered = False
+            raise
+
+    def _register_builtins(self) -> None:
         # All pages must be registered before plugins: the first plugin
         # registration imports django_resume.urls, which calls
         # page_registry.get_urls() once. Anything registered after that import
@@ -49,3 +66,6 @@ class ResumeConfig(AppConfig):
         self.register_pages()
         self.autodiscover_pages()
         self.register_plugins()
+
+    def ready(self) -> None:
+        self.register_builtins()

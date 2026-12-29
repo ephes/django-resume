@@ -67,15 +67,15 @@ Initializes the plugin:
 Usage
 -----
 
-You typically register ``ListPlugin`` with the plugin registry, so that django-resume
+You typically register your subclass of ``ListPlugin`` with the plugin registry, so that django-resume
 can detect and display it:
 
 .. code-block:: python
 
-   from django_resume.plugins.plugin_registry import plugin_registry
-   from .list_plugin import ListPlugin
+   from django_resume.plugins import plugin_registry
+   from .my_list_plugin import MyListPlugin
 
-   plugin_registry.register(ListPlugin)
+   plugin_registry.register(MyListPlugin)
 
 Plugin Methods
 ==============
@@ -87,6 +87,10 @@ Below are the core methods that integrate ``ListPlugin`` into django-resume.
 Returns a dictionary mapping strings (like ``"flat"`` or ``"item"``) to Django
 :class:`~django.forms.Form` classes. By default, returns an empty dict. Override
 this or set it on a subclass to provide actual forms for items and flat data.
+
+Also set the attribute ``flat_form_class`` to the ``"flat"`` form. The page shows the
+initial values of this form, such as the section title, until flat data is saved.
+Without the attribute these values are missing.
 
 **get_data(resume)**
 
@@ -167,7 +171,7 @@ Example Subclass
 .. code-block:: python
 
    from django import forms
-   from django_resume.plugins.list_plugin import ListPlugin, ListItemFormMixin
+   from django_resume.plugins.base import ListItemFormMixin, ListPlugin
 
    class MyItemForm(ListItemFormMixin):
        title = forms.CharField(max_length=100, initial="My Title")

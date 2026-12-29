@@ -17,11 +17,12 @@ Tutorial: Creating a Simple Plugin
 .. admonition:: Working Example Available
 
    A complete motto plugin implementation is already included in the django-resume 
-   example project. To see it in action, enable example plugins in your settings:
+   example project. To see it in action, set up the :doc:`example_project` and enable
+   the example plugins in its settings (this has no effect in your own project):
    
    .. code-block:: python
    
-      # settings.py
+      # example/example/settings.py
       DJANGO_RESUME_ENABLE_EXAMPLE_PLUGINS = True
    
    Then restart your server to see the motto and certifications plugins.
@@ -57,15 +58,20 @@ Create a new Django app or module in your project for custom plugins:
 
 .. code-block:: bash
 
-   # If you don't have a plugins app yet, create one
    python manage.py startapp plugins
-   
-   # Or create a simple module directory
+
+The plugin goes into the new file ``plugins/motto.py``. For this tutorial, we'll
+assume this ``plugins`` app.
+
+If you do not want an extra app, create a package next to your ``settings.py``
+instead. ``myproject`` stands for the directory with this file:
+
+.. code-block:: bash
+
    mkdir myproject/plugins
    touch myproject/plugins/__init__.py
    touch myproject/plugins/motto.py
 
-For this tutorial, we'll assume you have a ``plugins`` app or module in your project.
 The plugin code lives in your repository, not in the database.
 
 Step 3: Define the Form
@@ -140,6 +146,20 @@ Create the template directory structure for your plugin in your project:
 
    # Create templates in your project's template directory
    mkdir -p templates/django_resume/plugins/motto/plain
+
+Django has to look for templates in this directory. A new project does not do
+that yet, so add it to ``DIRS`` in ``settings.py`` and keep the other entries:
+
+.. code-block:: python
+
+   # settings.py
+   TEMPLATES = [
+       {
+           "BACKEND": "django.template.backends.django.DjangoTemplates",
+           "DIRS": [BASE_DIR / "templates"],
+           # ... keep the other entries ...
+       },
+   ]
 
 Now create the content template:
 
@@ -244,7 +264,13 @@ Make sure your ``plugins`` app is added to ``INSTALLED_APPS`` in your ``settings
        'plugins',  # Your custom plugins app
    ]
 
+With version 0.5.0 your app has to come after ``django_resume``. Otherwise the
+pages of all resumes answer with "Page not found".
+
 **Option B: Register in Your Main App's Ready Method**
+
+For a package next to your ``settings.py``, create ``apps.py`` there and add
+``'myproject'`` to ``INSTALLED_APPS`` after ``'django_resume'``:
 
 .. code-block:: python
 
@@ -268,7 +294,7 @@ Step 7: Add Plugin to Resume Template
 
 **For CV Templates (Recommended)**
 
-The CV page (``CvPage``) loads ALL registered plugins automatically (its ``section_names`` is ``"__all__"``), so their context is available to ``resume_cv.html``. The CV page of the ``plain`` theme has a ``main`` block for its sections. Extend the page in the template directory of your project (``DIRS`` in the ``TEMPLATES`` setting) and add your plugin:
+The CV page (``CvPage``) loads ALL registered plugins automatically (its ``section_names`` is ``"__all__"``), so their context is available to ``resume_cv.html``. The CV page of the ``plain`` theme has a ``main`` block for its sections (not in version 0.5.0, see below). Extend the page in the template directory of your project (``DIRS`` in the ``TEMPLATES`` setting) and add your plugin:
 
 .. code-block:: html
 
@@ -280,7 +306,7 @@ The CV page (``CvPage``) loads ALL registered plugins automatically (its ``secti
      {% include motto.templates.main %}
    {% endblock %}
 
-To place it between the built-in sections, copy the template from django-resume instead and add the ``include`` there. Compare such a copy with the original after an update.
+To place it between the built-in sections, copy the template from django-resume instead and add the ``include`` there. Compare such a copy with the original after an update. With version 0.5.0 a copy is the only way, because its CV page has no ``main`` block and ignores the one above.
 
 **For Detail Templates**
 
@@ -307,8 +333,8 @@ Start your development server and test the plugin:
 
    python manage.py runserver
 
-Navigate to your resume and you should see the new Motto section.
-Test both the admin interface and inline editing functionality.
+Open the CV page of your resume, ``/resume/<slug>/cv/``, and you should see the new
+Motto section. Test both the admin interface and inline editing functionality.
 
 Step 9: Add Styling (Optional)
 ==============================

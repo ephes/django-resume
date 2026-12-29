@@ -10,10 +10,10 @@ Clone the repository:
 
 .. code-block:: sh
 
-    $ git clone git@github.com:ephes/django-resume.git
+    $ git clone https://github.com/ephes/django-resume.git
 
 
-Set up the virtual environment:
+Set up the virtual environment. This needs `uv <https://docs.astral.sh/uv/>`_:
 
 .. code-block:: sh
 
@@ -27,7 +27,8 @@ Run the example project:
 
     $ just serve-example
 
-This is shorthand for:
+This is shorthand for the following commands, which also work without
+`just <https://just.systems/>`_:
 
 .. code-block:: sh
 

@@ -21,6 +21,11 @@ Features
 
 Fixes
 ^^^^^
+* Allow an app that registers plugins to come before ``django_resume`` in
+  ``INSTALLED_APPS``. The cover, CV and all other pages of every resume answered
+  with "Page not found" in that case.
+* Show the default title "Timeline" of a timeline section that was never saved, as
+  for the other sections and in Word and PDF files. The heading was empty.
 * Hide the themes that do not match the filter on the JSON Resume theme page. The
   filter marked them as hidden, but the stylesheet kept them visible.
 * Require Django 5.0 or newer in the package metadata. It allowed Django 4.2,
@@ -155,8 +160,14 @@ Fixes
 
 Documentation
 ^^^^^^^^^^^^^
-* Describe the URL configuration, ``migrate`` and the login page in the
-  installation guide.
+* Describe the way from an empty directory to the first resume in the installation
+  guide: a new project, URLs, uploaded images, ``migrate``, login and who can open
+  the CV.
+* Say in the plugin tutorials that the template directory of the project has to be
+  in ``DIRS``, how to follow one tutorial after the other, and what is different
+  with version 0.5.0. Correct imports in the ``ListPlugin`` reference that do not
+  exist.
+* Clone the example project over HTTPS, which works without a GitHub SSH key.
 * Run ``migrate`` before the example project starts, also in ``just
   serve-example``, because the resume overview failed with a server error. The
   example now also loads its own stylesheet.

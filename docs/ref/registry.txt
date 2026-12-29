@@ -60,6 +60,10 @@ Overview
       caches are cleared once after success or rollback. This is commonly used
       at application startup (e.g., in an ``apps.py``).
 
+      The app that registers the plugins may be listed before or after
+      ``django_resume`` in ``INSTALLED_APPS``: the first registration also
+      registers the built-in pages and plugins, before the given ones.
+
       Registration is a synchronous startup operation. It does not roll back
       external side effects performed by plugin constructors or URL factories.
 
