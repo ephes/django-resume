@@ -442,6 +442,59 @@ def test_pdf_refuses_characters_without_a_glyph(resume, client):
 
 
 @pytest.mark.django_db
+def test_pasted_invisible_characters_do_not_break_the_pdf(resume):
+    resume.plugin_data["about"]["text"] = (
+        "\ufeffword\u2060\u2068joiner\u2069 ©\ufe0f one\u2028two\u2029three\x85four Zu\u0308rich"
+    )
+    snapshot = create_snapshot(resume)
+    text = pdf_everything(snapshot_pdf(snapshot))
+    assert "wordjoiner © one two three four Zürich" in text
+    assert "one two three four" in str(docx_paragraphs(snapshot_docx(snapshot)))
+
+
+@pytest.mark.django_db
+def test_entries_without_a_description_do_not_stick_together(resume):
+    resume.plugin_data = {
+        "about": {"title": "About", "text": "\n".join(["line"] * 24)},
+        "awards": {
+            "items": [
+                {"id": str(index), "title": f"Entry {index}", "position": index}
+                | ({} if index == 1 else {"year": "2020"})
+                for index in range(10)
+            ]
+        },
+    }
+    snapshot = create_snapshot(resume)
+    pages = PdfReader(io.BytesIO(snapshot_pdf(snapshot))).pages
+    assert len(pages) == 2
+    # The awards start in the free space of the first page.
+    assert "Entry 0" in pages[0].extract_text()
+    assert "Entry 9" in pages[1].extract_text()
+
+    root = ElementTree.fromstring(
+        docx_parts(snapshot_docx(snapshot))["word/document.xml"]
+    )
+    released = [
+        "".join(node.text or "" for node in paragraph.iter(f"{W}t"))
+        for paragraph in root.iter(f"{W}p")
+        if paragraph.find(f"{W}pPr/{W}keepNext[@{W}val='0']") is not None
+    ]
+    # Each entry ends with its details, or with its title if it has none.
+    assert released == ["2020", "Entry 1", *["2020"] * 8]
+
+
+@pytest.mark.django_db
+def test_an_entry_with_a_description_stays_together(resume):
+    root = ElementTree.fromstring(
+        docx_parts(snapshot_docx(create_snapshot(resume)))["word/document.xml"]
+    )
+    paragraphs = list(root.iter(f"{W}p"))
+    titles = ["".join(node.text or "" for node in p.iter(f"{W}t")) for p in paragraphs]
+    for paragraph in paragraphs[titles.index("Newco") :][:2]:
+        assert paragraph.find(f"{W}pPr/{W}keepNext") is None
+
+
+@pytest.mark.django_db
 def test_without_the_extra_only_pdf_is_missing(resume, client, monkeypatch):
     monkeypatch.setattr(
         pdf, "find_spec", lambda name: None if name == "reportlab" else find_spec(name)

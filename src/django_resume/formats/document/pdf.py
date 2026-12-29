@@ -5,6 +5,7 @@ so the text looks the same everywhere and can be copied and read by programs.
 """
 
 import io
+import unicodedata
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
@@ -17,8 +18,13 @@ from .content import inline_text
 
 FONT = "DjangoResumeSans"
 _FONT_DIR = Path(__file__).parent / "fonts"
-# The font has no no-break hyphen; soft hyphens would be drawn as hyphens.
-_REPLACEMENTS = str.maketrans({"\u2011": "-", "\xad": None})
+# The font has no no-break hyphen; soft hyphens would be drawn as hyphens. It also
+# lacks invisible characters that pasted text can contain: variation selectors, the
+# byte order mark, the word joiner and the other format characters after it.
+_REPLACEMENTS: dict[int, str | None] = {
+    0x2011: "-",
+    **dict.fromkeys([0xAD, 0xFE0E, 0xFE0F, 0xFEFF, *range(0x2060, 0x2070)]),
+}
 
 
 class UnsupportedCharactersError(ValueError):
@@ -52,7 +58,8 @@ def _font_characters() -> frozenset[int]:
 
 def _markup(text: str, *, bold=False, italic=False, url="") -> str:
     """Return ReportLab paragraph markup for one run of plain text."""
-    text = text.translate(_REPLACEMENTS)
+    # ReportLab does not place combining marks, so use the composed letters.
+    text = unicodedata.normalize("NFC", text.translate(_REPLACEMENTS))
     missing = sorted({char for char in text if ord(char) not in _font_characters()})
     if missing:
         raise UnsupportedCharactersError(
@@ -163,6 +170,7 @@ def _story(content: dict) -> list:
             add("Normal", _markup(inline_text(section["entries"])))
             continue
         for entry in section["entries"]:
+            start = len(story)
             if entry["title"]:
                 add("Heading2", _markup(entry["title"], url=entry["url"]))
             details = " | ".join(filter(None, (entry["subtitle"], entry["period"])))
@@ -171,6 +179,9 @@ def _story(content: dict) -> list:
             add_blocks(entry["blocks"])
             if entry["tags"]:
                 add("Tags", _markup(", ".join(entry["tags"])))
+            if len(story) > start:
+                # Only the parts of one entry stay together, not all entries.
+                story[-1].keepWithNext = 0
     return story
 
 

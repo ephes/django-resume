@@ -120,9 +120,12 @@ class _Body:
         relation = self.links.setdefault(url, f"link{len(self.links) + 1}")
         return f'<w:hyperlink r:id="{relation}">{run}</w:hyperlink>'
 
-    def add(self, style: str, *runs: str) -> None:
+    def add(self, style: str, *runs: str, ends_entry: bool = False) -> None:
+        # The styles of an entry's title and details keep the next paragraph on
+        # the same page. The last paragraph of an entry must not.
+        keep = '<w:keepNext w:val="0"/>' if ends_entry else ""
         self.paragraphs.append(
-            f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr>{"".join(runs)}</w:p>'
+            f'<w:p><w:pPr><w:pStyle w:val="{style}"/>{keep}</w:pPr>{"".join(runs)}</w:p>'
         )
 
     def add_blocks(self, blocks: list[dict]) -> None:
@@ -162,11 +165,16 @@ def _write_content(body: _Body, content: dict) -> None:
             body.add("Normal", body.run(inline_text(section["entries"])))
             continue
         for entry in section["entries"]:
-            if entry["title"]:
-                body.add("Heading2", body.run(entry["title"], url=entry["url"]))
             details = " | ".join(filter(None, (entry["subtitle"], entry["period"])))
+            has_body = bool(entry["blocks"] or entry["tags"])
+            if entry["title"]:
+                body.add(
+                    "Heading2",
+                    body.run(entry["title"], url=entry["url"]),
+                    ends_entry=not (details or has_body),
+                )
             if details:
-                body.add("Details", body.run(details))
+                body.add("Details", body.run(details), ends_entry=not has_body)
             body.add_blocks(entry["blocks"])
             if entry["tags"]:
                 body.add("Tags", body.run(", ".join(entry["tags"])))

@@ -42,8 +42,9 @@ _UNPRINTABLE_RE = re.compile(
 _ACCESS_TOKEN_RE = re.compile(
     r"(?i)([?&])(?:token=[^&#\s)]*&)*token=[^&#\s)]*(?<![.,;:!])(&?)"
 )
+# Includes the line separators of pasted text (NEL, U+2028, U+2029).
 # No-break spaces are not listed on purpose: they are kept.
-_SPACES_RE = re.compile(r"[ \t\r\n]+")
+_SPACES_RE = re.compile("[ \t\r\n\x85\u2028\u2029]+")
 
 
 class SelectionError(ValueError):
