@@ -64,13 +64,24 @@ def create_snapshot(
     others with the listed entry IDs. Unknown names raise ``SelectionError``.
     Nothing about sections and entries left out is stored. ``label`` is shown to
     the owner only and defaults to the name of the resume.
+
+    Raises ``ValueError`` if the stored resume has a different owner by now, or if
+    the owner of ``resume`` is still deferred. Load the owner no later than the
+    content: an owner read afterwards cannot be told apart.
     """
+    if "owner_id" in resume.get_deferred_fields():
+        raise ValueError("Load the resume together with its owner to freeze it.")
     snapshot = ResumeSnapshot(
         resume=resume,
         owner=resume.owner,
         label=resume.name if label is None else label,
         content=document_content(resume, plugin_registry.get_all_plugins(), selection),
     )
+    # Deferred fields load late. Check the owner only now that all content is read,
+    # so that none of it comes from a later owner.
+    stored = Resume.objects.using(resume._state.db).filter(pk=resume.pk)
+    if not stored.filter(owner=resume.owner_id).exists():
+        raise ValueError("The resume has a different owner by now. Load it again.")
     snapshot.save()
     return snapshot
 

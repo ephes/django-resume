@@ -5,6 +5,13 @@ Changelog
 Unreleased
 ----------
 
+Fixes
+^^^^^
+* Keep the owner and the content of a frozen version together. If a resume was
+  given to someone else while a program was freezing it, the version could belong
+  to one owner and hold the content of the other. ``create_snapshot`` now raises
+  ``ValueError`` in that case, and for a resume whose owner is still deferred.
+
 0.6.0 - 2026-12-29
 ------------------
 

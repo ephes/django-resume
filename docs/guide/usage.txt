@@ -219,6 +219,13 @@ an ID that two entries share, raise ``SelectionError`` and nothing is created.
 Name, tagline and contact details are always included. The order is that of the
 plain CV page.
 
+The snapshot belongs to the owner of the resume you pass. If the resume was given
+to someone else after you loaded it, ``create_snapshot`` raises ``ValueError`` and
+nothing is created; load the resume again. If you use ``only()`` or ``defer()``,
+load the owner in the same query: a resume whose owner is still deferred is refused
+too, but an owner that your code read later is not noticed. Unsaved changes to the
+resume you pass are used as they are.
+
 A snapshot stores only what the files print. Entries left out, item IDs, CV access
 tokens, the cover letter, images, and the name and slug of the resume are not part
 of it. ``label`` is stored beside the content, defaults to the name of the resume

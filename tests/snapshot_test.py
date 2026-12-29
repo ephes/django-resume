@@ -268,6 +268,51 @@ def test_snapshot_is_independent_of_the_resume_and_stable(resume):
     assert snapshot_pdf(stored) == pdf_file
 
 
+@pytest.fixture
+def transfer(resume, django_user_model):
+    """Give the stored resume to someone else, who then fills in their own data."""
+
+    def transfer():
+        stored = Resume.objects.get(pk=resume.pk)
+        stored.owner = django_user_model.objects.create_user(username="next-owner")
+        stored.plugin_data = {"identity": {"name": "Next Owner"}}
+        stored.save()
+
+    return transfer
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("choices_first", [False, True])
+def test_content_loaded_after_a_transfer_is_not_frozen(resume, transfer, choices_first):
+    loaded = Resume.objects.defer("plugin_data").get(pk=resume.pk)
+    transfer()
+    if choices_first:
+        snapshot_choices(loaded)  # loads the deferred content
+    with pytest.raises(ValueError, match="owner"):
+        create_snapshot(loaded)
+    assert not ResumeSnapshot.objects.exists()
+
+
+@pytest.mark.django_db
+def test_owner_loaded_after_the_content_is_refused(resume, transfer):
+    loaded = Resume.objects.only("name", "plugin_data").get(pk=resume.pk)
+    transfer()
+    with pytest.raises(ValueError, match="owner"):
+        create_snapshot(loaded)
+    assert not ResumeSnapshot.objects.exists()
+
+
+@pytest.mark.django_db
+def test_deferred_content_and_unsaved_changes_are_frozen(resume):
+    deferred = Resume.objects.defer("plugin_data").get(pk=resume.pk)
+    assert create_snapshot(deferred).content["name"] == "Zoë Łukasz"
+
+    resume.plugin_data["identity"]["name"] = "Z. Ł."
+    snapshot = create_snapshot(resume)
+    assert snapshot.content["name"] == "Z. Ł."
+    assert snapshot.owner == resume.owner
+
+
 @pytest.mark.django_db
 def test_stored_snapshot_cannot_be_changed(resume):
     snapshot = create_snapshot(resume)
